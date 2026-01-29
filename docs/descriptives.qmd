@@ -1,0 +1,1199 @@
+---
+title: "Descriptives"
+subtitle: ""
+format:
+    html: 
+      toc: true
+      code-fold: true
+editor_options: 
+  chunk_output_type: console
+---
+
+
+```{r global.options, include=FALSE}
+testing = F
+
+library(modelsummary)
+# DUE TO BREAKING CHANGES, THIS CODE REQUIRES AN PRIOR VERSION OF MARGINALEFFECTS
+if(packageVersion("marginaleffects") != "0.25.1"){
+remove.packages("marginaleffects")
+packageurl <- "http://cran.r-project.org/src/contrib/Archive/marginaleffects/marginaleffects_0.25.1.tar.gz"
+install.packages(packageurl, repos=NULL, type="source")
+}
+library(marginaleffects)
+library(fixest)
+library(tidyverse)
+library(magrittr)
+library(knitr)
+library(kableExtra)
+library(here)
+library(ggrepel)
+
+knitr::opts_chunk$set(echo = T, # code is folded 
+                      cache = F, # CACHE 
+                      fig.width = 4.5, 
+                      fig.height = 3.5,
+                      split = T,
+                      fig.align = 'center', 
+                      fig.path='figs/',
+                      fig.retina = 6,
+                      warning = F, 
+                      message = F)
+
+# inline numbers round to 2, comma at thousands
+inline <- function(x) {
+  if (is.na(as.numeric(x))) {
+    return (x)
+    } else
+        return (as.numeric(x) |> 
+                 round(2) |>
+                 format(big.mark=",") 
+        )
+}
+
+knitr::knit_hooks$set(inline = inline)
+
+# plot defaults 
+library(ggplot2); theme_set(
+      theme_minimal() + 
+        theme(
+          # FOR AJPS
+          panel.grid = element_blank(),
+          legend.position = "bottom",
+          # END FOR AJPS 
+          panel.border  = element_blank(),
+          panel.grid.major.x = element_blank())
+                            )
+  options(
+    ggplot2.continuous.color = "cividis",
+    ggplot2.continuous.fill = "cividis"
+  )
+  scale_color_discrete <- function(...)
+    scale_color_viridis_d(..., direction = -1)
+  scale_fill_discrete <- function(...)
+    scale_fill_viridis_d(..., direction = -1)
+  
+# html table formatting
+kablebox <- . %>%  
+  head(100) %>%
+  knitr::kable() %>% 
+  kable_styling() %>% 
+  scroll_box(height = "200px")
+
+kablebox_long <- . %>% 
+  head(100) %>% 
+  knitr::kable() %>% 
+  kable_styling() %>% 
+  scroll_box(height = "500px")
+```
+
+#TODO 
+
+- [ ] fix party switchers 
+- [ ] investigate others causes of NAs in merged data 
+- [ ] calculate descriptives for inbox data (e.g, means, etc, as done below for corr_count)
+- [ ] calculate the percent for each member of each type of count
+- [ ] replicate all of the models with the percents instead 
+
+
+# Data, 2007-2020
+
+Note: the inbox data currently do not have the correct ICPSR numbers for people who switched parties, so these people are dropped from the analysis. I can back out their correct icpsrs by joining their names and then joining back in on year and name, but I have not done this yet. 
+
+
+```{r}
+load(here::here("data", "inbox_corr_main.rda"))
+d <- inbox_corr_main  |> mutate(
+agency = main_agency_acronym
+)
+
+
+d %<>%
+filter(year > 2006, year <2021) %>%
+drop_na(corr_count) %>%
+drop_na(inbox_count)
+
+load(here::here("data", "member_data.Rdata"))
+
+```
+
+
+```{r drop-chamber-switchers}
+# make icpsr year variable 
+d %<>% mutate( icpsr_year = paste(icpsr, year, sep='_') )
+
+## chamber switchers  in original data (party switchers are not an issue because they net new ICPSR ids)
+chamber_switchers  <- d |> 
+  distinct(icpsr_year, agency, chamber) |>
+  add_count(icpsr_year, agency,  #party, 
+            name = "n") |>
+  filter(n > 1) |> 
+  distinct(icpsr_year, chamber) |> 
+  arrange(icpsr_year)
+
+# DROP CHAMBER SWITCHERS
+d %<>% filter(!icpsr_year %in% chamber_switchers$icpsr_year)
+
+############################
+# add covariates for models #
+############################
+
+# congress year converters 
+congress_years<- function(congress){
+  years<- c(congress*2 + 1787, congress*2 + 1788 )
+  return(years)
+}
+
+year_congress<- function(year){
+  return(floor((year - 1787)/2))
+}
+
+# make congress to merge with member data 
+d$congress<- year_congress(d$year)
+
+# inspect duplicates 
+d <- d |> 
+  ungroup() |>
+  distinct() |>
+  add_count(icpsr, year, agency,  #party, 
+            name = "n") 
+
+if(testing){
+d |>filter(n > 1) |> distinct(icpsr, year) 
+} 
+
+# LEFT join in member data 
+d <- d |>  
+  ungroup() |> 
+  left_join(member_data, 
+            by = c('congress', 'icpsr', "chamber") ) 
+
+
+## count or repeated values (chamber and party switchers)
+# note that in the full data, we use the dates of letters to attribute them to the proper party or chamber at the time
+# but in yearly counts, we lose this level of detail, leading to undercounts for switchers
+
+# # inspect for duplicates 
+if(testing){
+d <- d |> 
+  ungroup() |>
+  distinct() |>
+  add_count(icpsr, year, agency,  #party, 
+            name = "n") 
+  
+d |>filter(n > 1) |> distinct(icpsr, year) 
+}
+
+
+```
+
+
+```{r data-transformations}
+# This chunk takes the minimal count data and creates legislator-level and district-level yearly count and ratio data
+# These are then used to estimate the models
+# the key DVs are
+# - corr_count = counts per year (member level and district level)
+# - ratio = ratio of policy work to constituency service
+
+
+####################
+# TRANSFORMATIONS #  
+###################
+
+# tenure in office for experience tests 
+d <- d |> 
+  group_by(icpsr) |>
+  mutate(
+    tenure = year - first_year, #I checked and these are the same as first_year.y
+    first = ifelse(tenure==0, 1, 0),
+    second = ifelse(tenure==1, 1, 0),
+    third = ifelse(tenure==2, 1, 0),
+    fourth = ifelse(tenure==3, 1, 0),
+    fifth = ifelse(tenure==4, 1, 0),
+    sixth = ifelse(tenure==5, 1, 0),
+    max_year = max(tenure)
+  ) 
+
+# two-way fixed effects 
+d <- d |> 
+  ungroup() |> 
+  mutate(
+    icpsr_agency = paste(agency, icpsr, sep='_'),
+    agency_year = paste(agency, year, sep='_')
+  )
+
+# indicator for whether they survived their first election 
+d <- d |> 
+  mutate(survive = ifelse(
+    chamber =='House' & max_year>1 | chamber=='Senate' & max_year>5,
+    1, 0)
+  )
+
+
+
+#### PER DISTRICT COUNTS ######################
+d %<>% mutate(decade = case_when(
+  year < 2011 ~ '0', 
+  year > 2010 ~ '1'))
+
+
+d %<>% mutate(state_dist = case_when(
+  chamber=='Senate'~ paste(state, district_code,  sep='_' ),
+  chamber =='House'~ paste(paste(state, district_code, sep='_'), decade, sep='_')
+))
+
+## PER DISTRICT 
+per_district <- d |>
+  group_by(year, state_dist, icpsr, chamber, 
+           tenure, first, second, third, fourth, fifth, sixth,
+           state) |>
+  summarise(corr_count = sum(corr_count),
+corr_total = sum(corr_total), 
+            inbox_count = sum(inbox_count),
+            inbox_total = sum(inbox_total)) |>
+  distinct()
+
+# FIXME this can be simplified, in the models they really should be the same 
+per_district %<>% 
+  mutate(new_member = first,
+         second_year = second,
+         third_year = third,
+         fourth_year = fourth,
+         fifth_year = fifth,
+         sixth_year = sixth
+  )
+
+d %<>% mutate(
+  member = paste0(
+    str_extract(bioname, "^[^,]+"), 
+    " (", state_abbrev, "-", district_code, ")") |> 
+    str_remove("-0") 
+)
+```
+
+
+# counts per member (average across all agencies)
+
+
+```{r}
+#| label: avg-mentions-chamber
+#| fig-cap: "Variation in Average Legislator Agency Newsletter Mentions by Percentile"
+#| layout-ncol: 1
+#| out-width: 100%
+#| fig-height: 4
+#| fig-width: 3
+
+
+#average inbox count per legislator and percentile rank
+average_inbox <- d %>%
+  group_by(icpsr) %>% 
+  summarise(
+    average_inbox_count = mean(inbox_any_agency, na.rm = TRUE),
+    chamber = first(chamber),  
+    party = first(party),     
+    member = first(member),   
+    .groups = "drop"          
+  ) %>%
+  mutate(
+    percentile_rank = ntile(average_inbox_count, 100)  
+  )
+
+
+percentiles <- average_inbox %>% 
+  group_by(chamber) %>% 
+  mutate(
+    Percentile = ntile(average_inbox_count, 100),
+    rank = dense_rank(-average_inbox_count) 
+  ) %>% 
+  arrange(-Percentile) %>%  
+  select(member, Percentile, average_inbox_count, chamber, rank) %>% 
+  distinct()  
+
+percentiles |> 
+  arrange(rank) |> 
+  kablebox_long()
+
+#summary table of average per chamber
+percentiles |> 
+  group_by(chamber) |> 
+  summarise(chamber_average = mean(average_inbox_count)) |> 
+  kablebox_long()
+
+
+# house
+percentiles_plot <- percentiles %>% filter(chamber== "House") %>%
+  ggplot() + 
+  geom_col(aes(x = Percentile, y = average_inbox_count), 
+           color = "grey", 
+           width = 0.8,  # Set appropriate width for the bars
+           fill = "black", 
+           position = "dodge") + 
+  geom_point(aes(x = Percentile, y = average_inbox_count), color = "lightblue") +  # Points over the bars
+  geom_text(aes(x = Percentile, y = average_inbox_count, 
+                label = ifelse(rank < 24 | Percentile <30, 
+                               as.character(member), "")), 
+            check_overlap = TRUE, 
+            size = 3,
+            hjust = "inward") +  # Text labels for low rank and percentile
+  labs(
+    x = "Percentile within Chamber",
+    y = "Average Agency Newsletter Mentions per Year"
+  ) + 
+  theme_minimal() +
+  theme(
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+percentiles_plot
+
+
+# senate 
+percentiles_plot <- percentiles %>% filter(chamber== "Senate") %>%
+  ggplot() + 
+  geom_col(aes(x = Percentile, y = average_inbox_count), 
+           color = "grey", 
+           width = 0.8,  # Set appropriate width for the bars
+           fill = "black", 
+           position = "dodge") + 
+  geom_point(aes(x = Percentile, y = average_inbox_count), color = "lightblue") +  # Points over the bars
+  geom_text(aes(x = Percentile, y = average_inbox_count, 
+                label = ifelse(rank < 24 | Percentile <30, 
+                               as.character(member), "")), 
+            check_overlap = TRUE, 
+            size = 3,
+            hjust = "inward") +  # Text labels for low rank and percentile
+  labs(
+    x = "Percentile within Chamber",
+    y = "Average Agency Newsletter Mentions per Year"
+  ) + 
+  theme_minimal() +
+  theme(
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+percentiles_plot
+
+
+percentiles_plot <- percentiles %>% 
+  ggplot() + 
+  geom_col(aes(x = Percentile, y = average_inbox_count), 
+           color = "grey", 
+           width = 0.8,  # Set appropriate width for the bars
+           fill = "black", 
+           position = "dodge") + 
+  geom_point(aes(x = Percentile, y = average_inbox_count), color = "lightblue") +  # Points over the bars
+  geom_text(aes(x = Percentile, y = average_inbox_count, 
+                label = ifelse(rank < 24 | Percentile <30, 
+                               as.character(member), "")), 
+            check_overlap = TRUE, 
+            size = 3,
+            hjust = "inward") +  # Text labels for low rank and percentile
+  labs(
+    x = "Percentile within Chamber",
+    y = "Average Agency Newsletter Mentions per Year"
+  ) + 
+  facet_grid(. ~ chamber, scales = "free_y") +  # Facet by chamber
+  theme_minimal() +
+  theme(
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+percentiles_plot
+
+#ggsave(here("docs", "Average Agency Newsletter Mentions.png"), plot = percentiles_plot)
+
+```
+
+
+
+
+```{r}
+#| label: avg-corr-chamber
+#| fig-cap: "Variation in Average Legislator Agency Contacts by Percentile"
+#| layout-ncol: 1
+#| out-width: 100%
+#| fig-height: 4
+#| fig-width: 3
+
+
+#average corr count per legislator and percentile rank
+average_corr <- d %>%
+  group_by(icpsr) %>% 
+  summarise(
+    average_corr_count = mean(corr_total, na.rm = TRUE),
+    chamber = first(chamber),  
+    party = first(party),     
+    member = first(member),   
+    .groups = "drop"          
+  ) %>%
+  mutate(
+    percentile_rank = ntile(average_corr_count, 100)  
+  )
+
+
+percentiles <- average_corr %>% 
+  group_by(chamber) %>% 
+  mutate(
+    Percentile = ntile(average_corr_count, 100),
+    rank = dense_rank(-average_corr_count) 
+  ) %>% 
+  arrange(-Percentile) %>%  
+  select(member, Percentile, average_corr_count, chamber, rank) %>% 
+  distinct()  
+
+percentiles |> 
+  arrange(rank) |> 
+  kablebox_long()
+
+#summary table of average per chamber
+percentiles |> 
+  group_by(chamber) |> 
+  summarise(chamber_average = mean(average_corr_count)) |> 
+  kablebox_long()
+
+
+# house
+percentiles_plot <- percentiles %>% filter(chamber== "House") %>%
+  ggplot() + 
+  geom_col(aes(x = Percentile, y = average_corr_count), 
+           color = "grey", 
+           width = 0.8,  # Set appropriate width for the bars
+           fill = "black", 
+           position = "dodge") + 
+  geom_point(aes(x = Percentile, y = average_corr_count), color = "lightblue") +  # Points over the bars
+  geom_text(aes(x = Percentile, y = average_corr_count, 
+                label = ifelse(rank < 24 | Percentile <30, 
+                               as.character(member), "")), 
+            check_overlap = TRUE, 
+            size = 3,
+            hjust = "inward") +  # Text labels for low rank and percentile
+  labs(
+    x = "Percentile within Chamber",
+    y = "Average Agency Contacts per Year"
+  ) + 
+  theme_minimal() +
+  theme(
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+percentiles_plot
+
+
+# senate 
+percentiles_plot <- percentiles %>% filter(chamber== "Senate") %>%
+  ggplot() + 
+  geom_col(aes(x = Percentile, y = average_corr_count), 
+           color = "grey", 
+           width = 0.8,  # Set appropriate width for the bars
+           fill = "black", 
+           position = "dodge") + 
+  geom_point(aes(x = Percentile, y = average_corr_count), color = "lightblue") +  # Points over the bars
+  geom_text(aes(x = Percentile, y = average_corr_count, 
+                label = ifelse(rank < 24 | Percentile <30, 
+                               as.character(member), "")), 
+            check_overlap = TRUE, 
+            size = 3,
+            hjust = "inward") +  # Text labels for low rank and percentile
+  labs(
+    x = "Percentile within Chamber",
+    y = "Average Agency Contacts per Year"
+  ) + 
+  theme_minimal() +
+  theme(
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+percentiles_plot
+
+
+percentiles_plot <- percentiles %>% 
+  ggplot() + 
+  geom_col(aes(x = Percentile, y = average_corr_count), 
+           color = "grey", 
+           width = 0.8,  # Set appropriate width for the bars
+           fill = "black", 
+           position = "dodge") + 
+  geom_point(aes(x = Percentile, y = average_corr_count), color = "lightblue") +  # Points over the bars
+  geom_text(aes(x = Percentile, y = average_corr_count, 
+                label = ifelse(rank < 24 | Percentile <30, 
+                               as.character(member), "")), 
+            check_overlap = TRUE, 
+            size = 3,
+            hjust = "inward") +  # Text labels for low rank and percentile
+  labs(
+    x = "Percentile within Chamber",
+    y = "Average Agency Contacts per Year"
+  ) + 
+  facet_grid(. ~ chamber, scales = "free_y") +  # Facet by chamber
+  theme_minimal() +
+  theme(
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor.x = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+percentiles_plot
+
+#ggsave(here("docs", "Average Agency Newsletter Mentions.png"), plot = percentiles_plot)
+
+```
+
+# counts per agency
+
+```{r}
+
+#total number of letters per member
+total_per_member_all <- d %>%
+  distinct(icpsr, year, inbox_total, .keep_all = TRUE) %>% 
+  arrange(icpsr, year) 
+
+#total number of letters per member
+total_per_member_house <- d %>%
+  distinct(icpsr, year, inbox_total, .keep_all = TRUE) %>% 
+  arrange(icpsr, year) %>%
+  filter(chamber == "House")
+
+total_per_member_house
+
+total_per_member_senate <- d %>%
+  distinct(icpsr, year, inbox_total, .keep_all = TRUE) %>% 
+  arrange(icpsr, year) %>%
+  filter(chamber == "Senate")
+
+total_per_member_senate
+
+#mean letters per member for each year
+mean_total_member_h <- mean(total_per_member_house$inbox_total)
+mean_total_member_s <- mean(total_per_member_senate$inbox_total)
+
+median_total_member_h <- as.numeric(median(total_per_member_house$inbox_total))
+median_total_member_s <- median(total_per_member_senate$inbox_total)
+
+
+
+
+
+```
+
+## counts per agency (average across all member/year)
+
+```{r}
+#| label: avg-mentions-agency_year
+#| fig-cap: "Average Legislator Agency Newsletter Mentions"
+#| layout-ncol: 1
+#| out-width: 100%
+#| fig-height: 4.5
+#| fig-width: 3.5
+
+
+#average inbox count for each agency across all years
+agency_inbox_avg <- d %>%
+  group_by(agency) %>% 
+  summarise(
+    agency_average_inbox_count = mean(inbox_count, na.rm = TRUE),  
+    .groups = "drop"  
+  ) %>%
+  mutate(
+    percentile_rank = ntile(agency_average_inbox_count, 100)  
+  )
+
+#rank agencies by average inbox count
+agency_ranks <- agency_inbox_avg %>%
+  mutate(
+    rank = rank( -agency_average_inbox_count, ties.method = "first")  #rank in descending order of average inbox count
+  )
+
+
+agency_ranked_plot <- agency_ranks %>% 
+  ggplot() + 
+  geom_col(aes(x = rank, y = agency_average_inbox_count), 
+           fill = "gray",         
+           color = NA,        
+           width = 0.8,            
+           position = "dodge") + 
+  #geom_point(aes(x = rank, y = agency_average_inbox_count), color = "lightblue") + 
+  geom_text(aes(x = rank, y = agency_average_inbox_count, 
+                label = as.character(agency)),  
+            check_overlap = TRUE, 
+            size = 3,
+            #angle = 90,            
+            hjust =  "inward",            
+            #vjust = -0.5,           
+            position = position_dodge(width = 1)) +  
+  labs(
+    x = "",
+    y = "Average Newsletter Mentions per Year"
+  ) + 
+  scale_x_reverse() + 
+  scale_y_continuous(breaks = scales::pretty_breaks() ) + #, expand = expansion(mult = c(0, 0.1))) +  # Add space above bars
+  coord_flip() + 
+  theme_minimal() +
+  theme(
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor.y = element_blank(),
+    axis.text.y = element_blank() # element_text(angle = 0, hjust = 1)  
+  )
+
+
+agency_ranked_plot
+```
+
+
+
+```{r}
+#| label: avg-corr-agency_year
+#| fig-cap: "Average Legislator Agency Contacts"
+#| layout-ncol: 1
+#| out-width: 100%
+#| fig-height: 4.5
+#| fig-width: 3.5
+
+
+#average inbox count for each agency across all years
+agency_corr_avg <- d %>%
+  group_by(agency) %>% 
+  summarise(
+    agency_average_corr_count = mean(corr_count, na.rm = TRUE),  
+    .groups = "drop"  
+  ) %>%
+  mutate(
+    percentile_rank = ntile(agency_average_corr_count, 100)  
+  )
+
+#rank agencies by average inbox count
+agency_ranks <- agency_corr_avg %>%
+  mutate(
+    rank = rank( -agency_average_corr_count, ties.method = "first")  #rank in descending order of average inbox count
+  )
+
+
+agency_ranked_plot <- agency_ranks %>% 
+  ggplot() + 
+  geom_col(aes(x = rank, y = agency_average_corr_count), 
+           fill = "gray",         
+           color = NA,        
+           width = 0.8,            
+           position = "dodge") + 
+  #geom_point(aes(x = rank, y = agency_average_inbox_count), color = "lightblue") + 
+  geom_text(aes(x = rank, y = agency_average_corr_count, 
+                label = as.character(agency)),  
+            check_overlap = TRUE, 
+            size = 3,
+            #angle = 90,            
+            hjust =  "inward",            
+            #vjust = -0.5,           
+            position = position_dodge(width = 1)) +  
+  labs(
+    x = "",
+    y = "Average Contacts per Year"
+  ) + 
+  scale_x_reverse() + 
+  scale_y_continuous(breaks = scales::pretty_breaks() ) + #, expand = expansion(mult = c(0, 0.1))) +  # Add space above bars
+  coord_flip() + 
+  theme_minimal() +
+  theme(
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor.y = element_blank(),
+    axis.text.y = element_blank() # element_text(angle = 0, hjust = 1)  
+  )
+
+
+agency_ranked_plot
+```
+
+## descriptive figures - agency examples
+
+# veterans affairs and VA Scandal
+  - uses whole chamber, with mean and median for each year
+  - [X] Needs diagonal numbers
+  - [X] Needs Mean and Median
+  
+
+```{r}
+#| fig-cap: "Total Mentions of Selected Federal Agencies Over Time"
+#| label: total-mentions
+#| layout-ncol: 2
+#| out-width: 100%
+#| fig-width: 3
+#| fig-height: 3
+
+
+#aggregate mentions by year and agency
+VA_ALL <- d %>% 
+  group_by(year, agency) %>%  
+  filter(agency == "VA") %>%
+  filter(year < "2021") %>% 
+  summarise(total_count = sum(inbox_count, na.rm = TRUE), .groups = "drop")
+
+
+
+#summarize total mentions of "Department of Veterans Affairs" per year
+ALL_Count_Plot_VA <- VA_ALL %>%
+  ggplot(aes(x = factor(year), y = total_count)) +  # Convert year to a factor
+  geom_line(group = 1) +  # Ensures lines are connected
+  geom_point() +
+  #theme_minimal() +.  #removed theme so figure matches
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  geom_vline(xintercept = 5, linetype="dashed", 
+             color = "red", linewidth=.7) +
+  annotate("text", x = 4.25, y = 50, label = "VA Scandal", angle = 90, hjust = -.66, vjust = 3.0, color = "blue", size = 4) +
+  theme(
+     axis.text.x = element_text(angle = 45, hjust = 1)  # Increase x-axis text size
+    # axis.text.y = element_text(size = 18),  # Increase y-axis text size
+    # axis.title.x = element_text(size = 20),  # Increase x-axis title size
+    # axis.title.y = element_text(size = 20)   # Increase y-axis title size
+  ) +
+  labs( 
+       x = "", 
+       y = "Newsletter Mentions")
+
+ALL_Count_Plot_VA
+
+#ggsave(here("docs", "Newsletter Mentions_Over_Time_VA.png"), plot = ALL_Count_Plot_VA)
+
+#aggregate mentions by year and subagency
+DHHS_ALL <- d %>% 
+  group_by(year, agency) %>%  
+  filter(agency == "DHHS") %>%
+  filter(year < "2021") %>% 
+  summarise(total_count = sum(inbox_count, na.rm = TRUE), .groups = "drop")
+
+
+
+#summarize total mentions of "Department of Veterans Affairs" per year
+ALL_Count_Plot_DHHS <- DHHS_ALL %>%
+  ggplot(aes(x = factor(year), y = total_count)) +  #year to factor
+  geom_line(group = 1) +  #lines are connected
+  geom_point() +
+  #theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  geom_vline(xintercept = 11, linetype="dashed", 
+             color = "red", linewidth =.7) +
+  annotate("text", x = 11.85, y = 2000, label = "2020 Pandemic", angle = 90, hjust = -0, vjust = 0, color = "blue", size = 4) +
+    theme(
+     axis.text.x = element_text(#size = 18, 
+                                angle = 45, hjust = 1)  # Increase x-axis text size
+    # axis.text.y = element_text(size = 18),  # Increase y-axis text size
+    # axis.title.x = element_text(size = 20),  # Increase x-axis title size
+    # axis.title.y = element_text(size = 20)   # Increase y-axis title size
+  ) +
+  labs(linetype = "",
+       x = "", 
+       y = "Newsletter Mentions")
+
+ALL_Count_Plot_DHHS
+
+
+
+
+
+```
+
+
+
+```{r}
+#| fig-cap: "Total Contacts with Selected Federal Agencies Over Time"
+#| label: total-corr
+#| layout-ncol: 2
+#| out-width: 100%
+#| fig-width: 3
+#| fig-height: 3
+
+
+#aggregate mentions by year and agency
+VA_ALL <- d %>% 
+  group_by(year, agency) %>%  
+  filter(agency == "VA") %>%
+  filter(year < "2021") %>% 
+  summarise(total_count = sum(corr_count, na.rm = TRUE), .groups = "drop")
+
+
+
+#summarize total mentions of "Department of Veterans Affairs" per year
+ALL_Count_Plot_VA <- VA_ALL %>%
+  ggplot(aes(x = factor(year), y = total_count)) +  # Convert year to a factor
+  geom_line(group = 1) +  # Ensures lines are connected
+  geom_point() +
+  #theme_minimal() +.  #removed theme so figure matches
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  geom_vline(xintercept = 5, linetype="dashed", 
+             color = "red", linewidth=.7) +
+  annotate("text", x = 4.25, y = 50, label = "VA Scandal", angle = 90, hjust = -.66, vjust = 3.0, color = "blue", size = 4) +
+  theme(
+     axis.text.x = element_text(angle = 45, hjust = 1)  # Increase x-axis text size
+    # axis.text.y = element_text(size = 18),  # Increase y-axis text size
+    # axis.title.x = element_text(size = 20),  # Increase x-axis title size
+    # axis.title.y = element_text(size = 20)   # Increase y-axis title size
+  ) +
+  labs( 
+       x = "", 
+       y = "Contacts with Agency")
+
+ALL_Count_Plot_VA
+
+#ggsave(here("docs", "Newsletter Mentions_Over_Time_VA.png"), plot = ALL_Count_Plot_VA)
+
+#aggregate mentions by year and subagency
+DHHS_ALL <- d %>% 
+  group_by(year, agency) %>%  
+  filter(agency == "DHHS") %>%
+  filter(year < "2021") %>% 
+  summarise(total_count = sum(corr_count, na.rm = TRUE), .groups = "drop")
+
+
+
+#summarize total mentions of "Department of Veterans Affairs" per year
+ALL_Count_Plot_DHHS <- DHHS_ALL %>%
+  ggplot(aes(x = factor(year), y = total_count)) +  #year to factor
+  geom_line(group = 1) +  #lines are connected
+  geom_point() +
+  #theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  geom_vline(xintercept = 11, linetype="dashed", 
+             color = "red", linewidth =.7) +
+  annotate("text", x = 11.85, y = 2000, label = "2020 Pandemic", angle = 90, hjust = -0, vjust = 0, color = "blue", size = 4) +
+    theme(
+     axis.text.x = element_text(#size = 18, 
+                                angle = 45, hjust = 1)  # Increase x-axis text size
+    # axis.text.y = element_text(size = 18),  # Increase y-axis text size
+    # axis.title.x = element_text(size = 20),  # Increase x-axis title size
+    # axis.title.y = element_text(size = 20)   # Increase y-axis title size
+  ) +
+  labs(linetype = "",
+       x = "", 
+       y = "Contacts with Agency")
+
+ALL_Count_Plot_DHHS
+
+
+
+
+
+```
+
+
+# means and medians by chamber
+
+#VA
+
+```{r}
+#| label: mentions-chamber-va
+#| fig-cap: "Chamber Mean/Median Newsletter Mentions of Selected Federal Agencies Over Time"
+#| layout-ncol: 2
+#| out-width: 100%
+#| fig-width: 5
+#| fig-height: 4
+
+
+#mean, and median of mentions per year for each chamber
+VA_HS <- d %>% 
+  filter(agency == "VA") %>%  
+  filter(year < 2021) %>%    
+  group_by(year, chamber) %>% 
+  summarise(
+    mean_count = mean(inbox_count, na.rm = TRUE), 
+    median_count = median(inbox_count, na.rm = TRUE),  
+    .groups = "drop"
+  )
+
+
+VA_HS_long <- VA_HS %>%
+  pivot_longer(cols = c(mean_count, median_count), 
+               names_to = "measure", 
+               values_to = "count") 
+
+#mean mentions only
+VA_HS_mean <- VA_HS_long %>%
+  filter(measure == "mean_count")
+
+# different line types for House and Senate
+VA_HS_plot <- ggplot(VA_HS_mean, aes(x = factor(year), y = count, linetype = chamber, group = chamber)) + 
+  geom_line(color = "black", size = .5) +  
+  geom_point(color = "black", size = 1) + 
+  scale_linetype_manual(values = c("House" = "solid", "Senate" = "dashed")) + 
+  labs(
+    x = "",
+    y = "Mean Newsletter Mentions",
+    linetype = "Chamber"  
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 14),
+    legend.position = "bottom" 
+  ) +
+  geom_vline(xintercept = 5, linetype="dotted", color = "red", linewidth=0.7) +
+  annotate("text", x = 4.5, y = max(VA_HS_mean$count, na.rm = TRUE) * 0.9, 
+           label = "VA Scandal", angle = 90, hjust = 2, vjust = 3.5, 
+           color = "blue", size = 4)
+
+
+VA_HS_plot
+
+
+
+```
+
+
+```{r}
+#| label: corr-chamber-va
+#| fig-cap: "Chamber Mean/Median Contacts of Selected Federal Agencies Over Time"
+#| layout-ncol: 2
+#| out-width: 100%
+#| fig-width: 5
+#| fig-height: 4
+
+
+#mean, and median of mentions per year for each chamber
+VA_HS <- d %>% 
+  filter(agency == "VA") %>%  
+  filter(year < 2021) %>%    
+  group_by(year, chamber) %>% 
+  summarise(
+    mean_count = mean(corr_count, na.rm = TRUE), 
+    median_count = median(corr_count, na.rm = TRUE),  
+    .groups = "drop"
+  )
+
+
+VA_HS_long <- VA_HS %>%
+  pivot_longer(cols = c(mean_count, median_count), 
+               names_to = "measure", 
+               values_to = "count") 
+
+#mean mentions only
+VA_HS_mean <- VA_HS_long %>%
+  filter(measure == "mean_count")
+
+# different line types for House and Senate
+VA_HS_plot <- ggplot(VA_HS_mean, aes(x = factor(year), y = count, linetype = chamber, group = chamber)) + 
+  geom_line(color = "black", size = .5) +  
+  geom_point(color = "black", size = 1) + 
+  scale_linetype_manual(values = c("House" = "solid", "Senate" = "dashed")) + 
+  labs(
+    x = "",
+    y = "Mean Newsletter Mentions",
+    linetype = "Chamber"  
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 14),
+    legend.position = "bottom" 
+  ) +
+  geom_vline(xintercept = 5, linetype="dotted", color = "red", linewidth=0.7) +
+  annotate("text", x = 4.5, y = max(VA_HS_mean$count, na.rm = TRUE) * 0.9, 
+           label = "VA Scandal", angle = 90, hjust = 2, vjust = 3.5, 
+           color = "blue", size = 4)
+
+
+VA_HS_plot
+
+```
+
+#HHS
+
+```{r}
+#| label: mentions-chamber-hhs
+#| fig-cap: "Chamber Mean/Median Newsletter Mentions of Selected Federal Agencies Over Time"
+#| layout-ncol: 2
+#| out-width: 100%
+#| fig-width: 5
+#| fig-height: 4
+
+
+
+#mean mentions per year for each chamber (DHHS)
+DHHS_HS <- d %>% 
+  filter(agency == "DHHS") %>%  
+  filter(year < 2021) %>%    
+  group_by(year, chamber) %>% 
+  summarise(
+    mean_count = mean(inbox_count, na.rm = TRUE), 
+    median_count = median(inbox_count, na.rm = TRUE),  
+    .groups = "drop"
+  )
+
+
+DHHS_HS_long <- DHHS_HS %>%
+  pivot_longer(cols = c(mean_count, median_count), 
+               names_to = "measure", 
+               values_to = "count") 
+
+#mean mentions only
+DHHS_HS_mean <- DHHS_HS_long %>%
+  filter(measure == "mean_count")
+
+#different line types for House and Senate
+DHHS_HS_plot <- ggplot(DHHS_HS_mean, aes(x = factor(year), y = count, linetype = chamber, group = chamber)) + 
+  geom_line(color = "black", size = .5) + 
+  geom_point(color = "black", size = 1) +  
+  scale_linetype_manual(values = c("House" = "solid", "Senate" = "dashed")) +  
+  labs(
+    x = "",
+    y = "Mean Newsletter Mentions",
+    linetype = "Chamber"  
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 14),
+    legend.position = "bottom"  
+  ) +
+  geom_vline(xintercept = 11, linetype="dotted", color = "red", linewidth=0.7) +
+  annotate("text", x = 11.65, y = max(DHHS_HS_mean$count, na.rm = TRUE) * 0.9, 
+           label = "2020 Pandemic", angle = 90, hjust = 2, vjust = -1, 
+           color = "blue", size = 3.5)
+
+
+DHHS_HS_plot
+
+
+```
+
+
+
+
+```{r}
+#| label: corr-chamber-hhs
+#| fig-cap: "Chamber Mean/Median Contacts with Selected Federal Agencies Over Time"
+#| layout-ncol: 2
+#| out-width: 100%
+#| fig-width: 5
+#| fig-height: 4
+
+
+
+#mean corr per year for each chamber (DHHS)
+DHHS_HS <- d %>% 
+  filter(agency == "DHHS") %>%  
+  filter(year < 2021) %>%    
+  group_by(year, chamber) %>% 
+  summarise(
+    mean_count = mean(corr_count, na.rm = TRUE), 
+    median_count = median(corr_count, na.rm = TRUE),  
+    .groups = "drop"
+  )
+
+
+DHHS_HS_long <- DHHS_HS %>%
+  pivot_longer(cols = c(mean_count, median_count), 
+               names_to = "measure", 
+               values_to = "count") 
+
+#mean mentions only
+DHHS_HS_mean <- DHHS_HS_long %>%
+  filter(measure == "mean_count")
+
+#different line types for House and Senate
+DHHS_HS_plot <- ggplot(DHHS_HS_mean, aes(x = factor(year), y = count, linetype = chamber, group = chamber)) + 
+  geom_line(color = "black", size = .5) + 
+  geom_point(color = "black", size = 1) +  
+  scale_linetype_manual(values = c("House" = "solid", "Senate" = "dashed")) +  
+  labs(
+    x = "",
+    y = "Mean Contacts with Agency per Legislator",
+    linetype = "Chamber"  
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 14),
+    legend.position = "bottom"  
+  ) +
+  geom_vline(xintercept = 11, linetype="dotted", color = "red", linewidth=0.7) +
+  annotate("text", x = 11.65, y = max(DHHS_HS_mean$count, na.rm = TRUE) * 0.9, 
+           label = "2020 Pandemic", angle = 90, hjust = 2, vjust = -1, 
+           color = "blue", size = 3.5)
+
+
+DHHS_HS_plot
+
+
+```
+
+
+# total counts by multiple agencies
+
+- These are extra to determine what agencies shifted over time
+
+```{r}
+#| label: agency-counts
+#| fig-cap: "Chamber Mean/Median Newsletter Mentions of Selected Federal Agencies Over Time"
+#| layout-ncol: 2
+#| out-width: 100%
+#| fig-width: 4
+#| fig-height: 4
+
+
+
+## Many Agencies counts
+
+# Function to plot multiple subagencies
+plot_agencies <- function(agency_list, data) {
+  data %>%
+    filter(agency %in% agency_list, year < 2021) %>%  # Filter for selected agencies and years
+    group_by(year, agency) %>%
+    summarise(total_count = sum(inbox_count, na.rm = TRUE), .groups = "drop") %>%
+    ggplot(aes(x = factor(year), y = total_count, color = agency, group = agency)) +  # Use total_count instead of inbox_count
+    geom_line() +  
+    geom_point() +
+    theme_minimal() +
+    labs(title = "Newsletter Mentions of Selected Agencies Over Time", 
+         x = "", 
+         y = "Newsletter Mentions",
+         color = "Agency")  # Legend title
+}
+
+# Example usage:
+plot_agencies(c("DOC",  "VA", "DHHS", "DHS", "DOI", "SSA", "USPS", "SBA", "DOD", "DOT", "HUD", "Treasury", "DOJ", "DOL", "CNCS", "FTC", "ED", "EPA", "NLRB", "DOE", "NASA", "NCUA", "USDA", "EOP", "Amtrak", "FCC", "PRC", "NARA", "FHFA", "TVA", "RRB", "ABMC",  "CSOSA", "EEOC", "FCA"), d)
+
+# Example usage:
+plot_agencies(c("VA", "SSA", "DHHS"), d)
+
+plot_agencies(c("Amtrak"), d)
+```
+
+
+```{r}
+#| label: agency-counts-corr
+#| fig-cap: "Chamber Mean/Median Contacts with Selected Federal Agencies Over Time"
+#| layout-ncol: 2
+#| out-width: 100%
+#| fig-width: 4
+#| fig-height: 4
+
+
+
+## Many Agencies counts
+
+# Function to plot multiple subagencies
+plot_agencies <- function(agency_list, data) {
+  data %>%
+    filter(agency %in% agency_list, year < 2021) %>%  # Filter for selected agencies and years
+    group_by(year, agency) %>%
+    summarise(total_count = sum(corr_count, na.rm = TRUE), .groups = "drop") %>%
+    ggplot(aes(x = factor(year), y = total_count, color = agency, group = agency)) +  # Use total_count instead of inbox_count
+    geom_line() +  
+    geom_point() +
+    theme_minimal() +
+    labs(title = "Newsletter Mentions of Selected Agencies Over Time", 
+         x = "", 
+         y = "Contacts with Agency",
+         color = "Agency")  # Legend title
+}
+
+# Example usage:
+plot_agencies(c("DOC",  "VA", "DHHS", "DHS", "DOI", "SSA", "USPS", "SBA", "DOD", "DOT", "HUD", "Treasury", "DOJ", "DOL", "CNCS", "FTC", "ED", "EPA", "NLRB", "DOE", "NASA", "NCUA", "USDA", "EOP", "Amtrak", "FCC", "PRC", "NARA", "FHFA", "TVA", "RRB", "ABMC",  "CSOSA", "EEOC", "FCA"), d)
+
+# Example usage:
+plot_agencies(c("VA", "SSA", "DHHS"), d)
+
+plot_agencies(c("Amtrak"), d)
+```

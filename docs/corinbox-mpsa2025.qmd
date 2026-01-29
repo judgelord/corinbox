@@ -1,0 +1,434 @@
+---
+title:  "Words and Deeds: " 
+subtitle: "Evaluating How Legislators’ Constituent-Facing Communication about Federal Agencies Compares to Their Behind-the-Scenes Work with Federal Agencies"
+author:
+  - name: Jessie Munson
+    affiliations:
+      - name: University of Wisconsin-Madison
+    #department: Department of Political Science 
+    email: "jemunson@wisc.edu"
+    attributes:
+      corresponding: true
+  - name: Rochelle Snyder
+    affiliations:
+      - name: Coe College
+  - name: Devin Judge-Lord
+    affiliations:
+      - name: University of Michigan
+    #department: Ford School of Public Policy
+  - name: Eleanor Neff Powell
+    affiliations:
+      - name: University of Wisconsin-Madison
+    #department: Department of Political Science
+title-slide-attributes:
+    data-background-image: "https://images.fineartamerica.com/images-medium-large-5/a-politician-gives-an-elusive-speech-on-having-david-sipress.jpg"
+    data-background-size: cover
+    data-background-opacity: "0.25"
+cap-location: top
+format:
+ revealjs:
+   footer: ""
+   incremental: true   
+   smaller: false
+   scrollable: true
+bibliography: "../assets/congress2019.bib"
+execute:
+  echo: false
+  engine: knitr
+embed-resources: true
+---
+
+```{r knit-options}
+# inline numbers round to 2, comma at thousands
+knitr::knit_hooks$set(inline = function(x) {
+  if (is.na(as.numeric(x))) {
+    return (x)
+    } else
+        return (as.numeric(x) |> 
+                 round(2) |>
+                 format(big.mark=",") 
+        )
+})
+
+# Ns and means for use in inline code
+load(here::here("data", "means.Rdata"))
+
+# regression table formatting function saved from replication.qmd
+load(here::here("data", "modelsummary.Rdata"))
+
+
+library(scales)
+```
+
+##
+
+[Do legislators' **words** match their **deeds**?]{style="font-size:1.27em"}
+
+. . .
+
+::: {.column width="35%"}
+
+:::
+
+::: {.column width="25%"}
+   ↑
+constituent facing  
+:::
+
+::: {.column width="12%"}
+
+:::
+
+
+::: {.column width="25%"}
+   ↑
+behind-the-scenes work
+:::
+
+. . .
+
+Is a legislators’ **constituent-facing communication** about a federal agency correlated with their **behind-the-scenes work** with federal agencies?
+
+
+
+## Promise-Keeping and Democratic Accountability {.smaller}
+
+
+Theory on Promise-Keeping
+
+::: {.nonincremental}
+- Promissory Representation [@Mansbridge2003]
+- Principal-Agent Theories of Representation [@AshworthBuenodeMesquita2006;
+@gordon2009advantages]
+:::
+
+Empirical work on Promise-Keeping
+
+::: {.nonincremental}
+- Party Platform Fulfillment [@ThomsonRoyedNaurinEtAl2017; @NaurinRoyedThomson2019; @RoyedBaldwinStephenBorrelli2019]
+- Individual Promises [@Sulkin2009; @Sulkin2011]
+- Credit Claiming [@Mayhew74; @Grimmer2013; @Grimmer2013ajps; @GrimmerMessingWestwood2012; @GrimmerWestwoodMessing2014; @CrossonKaslovsky2024; @HuntMiler2025; @SimasWrightKistnerHilden2025]
+:::
+
+## Our Contribution 
+
+Link theories of promise-keeping to data on promise fulfillment (requests to federal agencies)
+
+- Contact with federal agencies is not easily observed by those providing accountability (voters, journalists, etc.)
+- **New Data:** congressional contact w/ federal agencies
+- **New Measure:** mentions of agencies in constituent-facing newsletters
+  
+
+
+## Theory 
+
+
+- **H1 - Promise Keeping: Attention Consistency Hypothesis:** 
+
+  - Legislator's Newsletter Attention to Agency Correlates w/ Behind the Scenes Work with Agency
+  
+<!-- OLD LANGUAGE: Legislator's behind the scenes work with a federal agency will be positively correlated with the legislator's attention to a federal agency in newsletters to constituents.  -->
+
+- **H2 - Conditional on Ideological Alignment**
+
+  - (If newsletters are disproportionately credit-claiming for agency work their constituents support)
+  
+- **H3 - Conditional on Ideological Disagreement**
+
+  - (If newsletters are disproportionately oversight and hostile position taking)
+
+
+<!-- 
+
+Newsletter Attention Correlates w/ Agency Work (If Ideologically Misaligned)OLD LANGUAGE: Legislator's behind the scenes work with federal agencies is positively correlated with a legislator's attention to a federal agency in newsletters to constituents conditional on ideological disagreement between the legislator and the agency.  -->
+
+
+
+<!--
+-   H2a – Agency-Member Ideological Dissimilarity: Members will engage
+    more with ideologically dissimilar agencies.
+
+-   H2b – Agency-Member Ideological Similarity: Members will engage more
+    with ideologically similar agencies.
+    
+    Our second set of expectations centers on ideological congruence
+between a federal agency and the legislator. The Agency-Member
+Ideological Dissimilarity Hypothesis theorizes that highly conservative
+legislators will be less likely to devote public attention to agencies
+perceived by them or their constituents as too liberal. Similarly, in
+the case of credit claiming for constituency casework, a member on the
+left side of the political spectrum would be less likely to claim credit
+for working with an agency perceived as ideologically conservative. From
+this expectation, we derive two complementary hypotheses:
+
+--> 
+
+
+
+
+<!-- OVERSIGHT DATA IS INCOMPLETE 
+
+-   H3 - OVERSIGHT COMMITTEE: Members will show more attention to agencies under the jurisdiction of an oversight committee on which they serve.
+Members will show more attention to agencies under the jurisdiction of a reporting committee on which they serve.
+-->
+
+
+
+<!--THESE WOULD BE EASY TO DO. JUST COPY THE EXISTING A SET OF EXISTING MODELS IN REPLICATION.R AND INTERACT THEM WITH log(inbox_count + 1) AS I DID WITH THE IDEOLOGY MEASURES..However, I AM NOT SURE THAT THE PAYOFF IS SUPER CLEAR, AND IT WOULD TAKE MORE WRITING TO MOTIVATE THESE ANALYSES, SO PERHAPS, WE HOLD OFF FOR NOW. 
+
+-   H4 - PRESTIGE COMMITTEE: 
+
+-   H5 - COMMITTEE LEADERSHIP: 
+-   H6 - SENIORITY: 
+-->
+
+
+<!-- FOR THE FUTURE: 
+- We should create a combined leadership variable that includes both committee leaders (chairs & ranking members) and top party leaders (speaker, maj leader, min leader, maj whip, min whip)
+-->
+
+
+## Data
+
+
+Dependent Variable: Legislator **Requests to Federal Agencies**
+
+- 434 FOIA requests to all agencies and sub-agencies
+$\rightarrow$ 627,356 incoming legislator requests  [@JudgelordGrimmerPowell2025]
+ 
+Primary explanatory Variable: Attention to Federal Agencies in Legislator **Newsletters**
+
+- 150,581 newsletters [@Cormack2025]
+
+- We count \# legislator newsletters that mention each agency
+
+
+
+
+## Additional Explanatory Variables
+
+
+- Legislator-Agency Ideological Alignment [@dwnominate2024; @RichardsonClintonLewis2018]
+
+- Institutional Power
+
+  - Legislator capacity and experience [@JudgelordGrimmerPowell2025] 
+
+  - Majority Party 
+
+- President's Party 
+
+## Examples: Agency Mentions in Newsletters
+
+Informational 
+
+> "The U.S. Department of Veterans Affairs VA announced today telehealth
+> video appointments using VA Video Connect increased from approximately
+> 10,000 to 120,000 appointments a week between February and May of 2020.
+> This is attributed to VA providers and Veterans taking precautions
+> against COVID-19.” - Rep.
+> Tulsi Gabbard (D-HI)
+
+ <!-- VA Video Connect allows Veterans and their caregivers to meet virtually with their VA care teams...--> 
+
+## Examples: Agency Mentions in Newsletters
+
+Position Taking
+
+> “On the Senate Veterans Affairs Committee, I will work to expand the
+> Veterans Choice Program, reduce wait times at VA clinics, and ensure
+> the mental health needs of our veterans are being met” - Sen. Marsha
+> Blackburn (R-TN)
+
+## Examples: Agency Mentions in Newsletters
+
+Oversight
+
+> “[I] signed a bipartisan letter to ask the US Department of Veterans
+> Affairs VA why it denied New Jersey's request for additional medical
+> personnel needed to combat coronavirus outbreaks in the state
+> long-term care facilities” - Rep. Mikie Sherrill (D-NJ)
+
+
+
+## 
+
+```{r}
+#| label: fig-avg-mentions-chamber
+#| fig-cap: "Average Agency Mentions in Newsletters by Percentile"
+#| layout-ncol: 1
+#| out-width: 90%
+#| fig-height: 3.5
+#| fig-width: 6
+
+knitr::include_graphics(here::here("docs", "figs", "avg-mentions-chamber-1.png"))
+```
+
+## 
+
+```{r}
+#| label: fig-avg-mentions-agency-year
+#| fig-cap: "Most Mentioned Agencies in Newsletters"
+#| layout-ncol: 1
+#| out-width: 45%
+#| fig-height: 3
+#| fig-width: 5
+
+knitr::include_graphics(here::here("docs", "figs", "avg-mentions-agency_year-1.png"))
+```
+
+##
+
+```{r}
+#| fig-cap: "Total Mentions of Selected Federal Agencies Over Time"
+#| label: fig-total-mentions
+#| fig-subcap: 
+#|   - "Department of Veterans Affairs"
+#|   - "Department of Health and Human Services"
+#| layout-ncol: 2
+#| out-width: 90%
+
+
+knitr::include_graphics(here::here("docs", "figs", "total-mentions-1.png"))
+knitr::include_graphics(here::here("docs", "figs", "total-mentions-2.png"))
+
+```
+
+
+
+
+
+## Analysis {.smaller}
+
+
+
+$$\begin{aligned}
+\log (Y_{ijt} + 1) = & \boldsymbol{\beta}_{1} \textbf{log(Newsletter Mentions + 1)}_{ijt} + \\  
+& \beta_{2:n} X_{it} + \sum_{s = 1}^{6} \eta_{s} \text{I}\left(\text{tenure}_{it} = s\right) + \gamma_{ij} + \delta_{jt} + m_{it} + p_{it} + \epsilon_{ijt} 
+\end{aligned}$$ {#eq-diff1}
+
+Log-log models testing whether newsletter mentions predict requests $Y_{ijt}$
+
+- With and without controls (committee position, tenure, majority, etc., $X_{it}$)
+- Cross-sectional and within-legislator difference-in-differences (with and without legislator-agency fixed effect, $\gamma_{ij}$)
+
+
+
+
+##  Public Attention to Agencies Correlates with Action 
+
+
+```{r}
+#| label: tbl-models1
+#| tbl-cap: "Newsletter Attention and Requests to Federal Agencies"
+#| out-width: 100%
+
+load(here::here("models", "models1.Rdata"))
+
+rows <- rows[1:3]
+
+modelsummary(models1[1:2],
+             #center_rows = 23:29,
+             notes = list(""))  |> tinytable::style_tt(fontsize = .6) 
+
+beta <- beta |> dplyr::rename(inbox_count = `log(inbox_count + 1)`)
+```
+
+
+
+
+## Does the relationship depend on ideological alignment? {.smaller}
+
+Does Ideological Alignment or Disagreement Explain the Relationship between Public Communication and Private Action 
+
+$$\begin{aligned}
+\log (Y_{ijt} + 1) = & \boldsymbol{\beta}_{1} \textbf{log(Newsletter Mentions + 1)}_{ijt} + \\
+& \boldsymbol{\beta}_{2} \textbf{Ideological Aligment}_{ijt}  + \\
+& \boldsymbol{\beta}_{3} \textbf{log(Newsletter Mentions + 1)}_{ijt} \times \textbf{Ideological Aligment}_{ijt}  + \\  
+& \beta_{4:n} X_{it} + \sum_{s = 1}^{6} \eta_{s} \text{I}\left(\text{tenure}_{it} = s\right) + \delta_{jt} + m_{it} + p_{it} + \epsilon_{ijt} 
+\end{aligned}$$ {#eq-ideology}
+
+- Only cross-sectional (ideological alignment does not vary over time)
+
+## {#Predictions}
+
+```{r}
+#| fig-cap: "Predicted Requests to Agencies by Newsletter Mentions and Ideological Alignment"
+#| label: fig-predicted
+#| out-width: 85%
+#| layout-ncol: 2
+#| fig-subcap: 
+#|   - "Model 1"
+#|   - "Model 2"
+
+knitr::include_graphics(here::here("docs/figs/predictions-1.png"))
+knitr::include_graphics(here::here("docs/figs/predictions-2.png"))
+```
+
+## Takeaways
+
+The more a legislator talks about an agency, the more requests they make to that agency
+
+- Unconditional on ideological alignment/misalignment
+
+**Big Picture**: Evidence supports promise-keeping
+
+### Thank you! jemunson@wisc.edu
+
+# Extra
+
+##
+
+```{r}
+#| label: fig-mentions-chamber
+#| fig-cap: "Chamber Average Mentions of Selected Federal Agencies Over Time"
+#| fig-subcap: 
+#|   - "VA House and Senate"
+#|   - "DHHS House and Senate"
+#| layout-ncol: 2
+#| out-width: 100%
+
+
+# DEVIN: CAN WE NOT DO CDC? #what would you rather do, there's a graph at the bottom of this page that shows all of the main agencies over time - the alternative I had was Amtrak and the 2017? train derailment
+
+knitr::include_graphics(here::here("docs", "figs", "mentions-chamber-va-1.png"))
+knitr::include_graphics(here::here("docs", "figs", "mentions-chamber-hhs-1.png"))
+
+```
+
+## {.smaller}
+
+```{r}
+#| label: tbl-models1-full
+#| tbl-cap: "Newsletter Attention and Requests to Federal Agencies"
+#| out-width: 100%
+
+load(here::here("models", "models1.Rdata"))
+
+modelsummary(models1,
+             center_rows = 23:29,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "This table shows how the number of requests changes as legislators acquire more experience and power. Column 1 shows the average differences across legislators. Column 2 presents the difference-in-differences estimates. Column 3 adds covariates. Column 4 presents the difference-in-differences estimates with covariates.
+                          All coefficients represent the average effect on the log of requests per year per agency per legislator plus one."))  |> tinytable::style_tt(fontsize = .5) 
+
+beta <- beta |> dplyr::rename(inbox_count = `log(inbox_count + 1)`)
+```
+
+## {.smaller}
+
+```{r}
+#| label: tbl-models2-full
+#| tbl-cap: "Newsletter Attention and Requests to Federal Agencies"
+#| out-width: 100%
+
+load(here::here("models", "models2.Rdata"))
+
+modelsummary(models2,
+             center_rows = 23:29,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.")) |> tinytable::style_tt(fontsize = .5) 
+  
+
+beta <- beta |> dplyr::rename(inbox_count = `log(inbox_count + 1)`)
+```
+
+## Refrences
