@@ -1,6 +1,6 @@
 ---
 title: "Supplemental Materials"
-format: docx
+format: pdf
 toc: true
 toc-depth: 2       # Adjust depth of headings shown in the TOC
 number-sections: true
@@ -205,6 +205,35 @@ modelsummary(modelsideooversightRalign,
 
 \clearpage
 
+\newpage
+
+# Assessing Attention Consistency with Party ID
+
+As a robustness check for our main analysis we run models that include an interaction between Republican party identification and newsletter mentions. As party remains constant for most members, we only include cross-sectional models with fixed effects for agency-year. Our main findings are robust to inclusion of this new interaction. We also find that the interaction itself is positive and significant in models 1 and 2, and only loses significance in model 3, where we have also included an interaction for ideological distance.
+
+```{r}
+
+#| label: tbl-models-revised-wparty
+#| tbl-cap: "Newsletter Attention and Requests to Federal Agencies with Interactions for Party ID"
+#| out-width: 25%
+#| cache: false
+
+load(here::here("models", "modelsideooversightRLES_wparty.Rdata"))
+
+modelsummary(
+  modelsideooversightRLES_wparty,
+  notes = "Robust standard errors in parentheses, clustered by legislator.",
+  size = "tiny"
+)
+
+
+```
+
+\addcontentsline{toc}{subsection}{Attention Consistency with Party ID}
+
+
+\newpage
+
 # Assessing Attention Consistency with Unlogged Measure
 
 As a robustness check for our main finding of attention consistency, we re-estimate the model using an unlogged measure of agency attention. In this specification, the coefficients capture the estimated change in the raw count of requests a legislator makes to an agency. The results mirror the logged version: legislators who devote more newsletter attention to a given agency also submit more requests to that agency, consistent with a pattern of stable priorities across both public and private communication channels. Some of the difference-in-differences estimates fall in magnitude and significance under this alternative specification, including one that no longer reaches conventional significance levels, but the overall pattern remains consistent with our main finding.
@@ -341,6 +370,8 @@ knitr::include_graphics(here::here("docs", "figs", "md_base_tile-2-1.png"))
 ```
 
 
+
+
 <!--# Assessing Attention Consistency In Agency Targeting
 
 \addcontentsline{toc}{subsection}{Attention Distribution with Legislative Effectiveness}
@@ -362,7 +393,9 @@ modelsummary(modelsideooversightRpercLES,
 #beta <- beta |> dplyr::rename(inbox_count = `log(inbox_count + 1)`)
 
 
-```-->
+```
+
+
 
 \clearpage
 
