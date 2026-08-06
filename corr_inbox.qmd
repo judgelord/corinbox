@@ -13,8 +13,8 @@ format:
     filters: [citeproc.lua, wordcount.lua]
 title:  "Words and Deeds" 
 subtitle: "Do Legislators' Public Messages Reflect Their Behind-the-Scenes Work with Federal Agencies?"
-runningtitle: "Words and Deeds"
-runningauthor: Munson, Snyder, Judge-Lord, Powell
+#runningtitle: "Words and Deeds"
+#runningauthor: Munson, Snyder, Judge-Lord, Powell
 author:
   - name: Jessie Munson
     affiliations:
@@ -38,7 +38,7 @@ author:
 thanks: ""
 date: today
 abstract: |
- Do legislators’ words match their deeds? We introduce "attention consistency" as a measure of representation, theorize conditions that should produce more consistency between public messaging and behavior in office, and test whether legislators’ public attention to federal agencies in constituent newsletters corresponds to their private engagement with those agencies. We find strong evidence of attention consistency in cross-sectional and within-member analyses. Robustness checks evaluating the relative distribution of legislator attention across agencies yield similar results. Legislators who publicly emphasize an agency engage more with that agency behind the scenes. We find no evidence that ideological distance from an agency conditions the consistency of legislators' public and private attention to it. Similarly, while members of relevant oversight committees make more requests of agencies they oversee, we find no evidence that oversight membership conditions the consistency of legislators' public and private attention to it. Our analyses show that legislators' interests, as expressed in their attention to that agency in their newsletters, matter as much as institutional roles in shaping legislators' behind-the-scenes interactions with federal agencies. 
+ Do legislators' words match their deeds? We introduce "attention consistency" as a measure of representation, theorize conditions that should produce more consistency between public messaging and behavior in office, and test whether legislators’ public attention to federal agencies in constituent newsletters corresponds to their private engagement with those agencies. We find strong evidence of attention consistency in cross-sectional and within-member analyses. Robustness checks evaluating the relative distribution of legislator attention across agencies yield similar results. Legislators who publicly emphasize an agency engage more with that agency behind the scenes. We find no evidence that ideological distance from an agency conditions the consistency of legislators' public and private attention to it. Similarly, while members of relevant oversight committees make more requests of agencies they oversee, we find no evidence that oversight membership conditions the consistency of legislators' public and private attention to it. Our analyses show that legislators' interests, as expressed in their attention to that agency in their newsletters, matter as much as institutional roles in shaping legislators' behind-the-scenes interactions with federal agencies. 
 
  
 # dataverse: "https://doi.org/10.7910/DVN/LWOCWO"
@@ -78,6 +78,7 @@ load(here::here("data", "means.Rdata"))
 load(here::here("data", "modelsummary.Rdata"))
 
 library(scales)
+
 ```
 
 \clearpage
@@ -120,8 +121,6 @@ The concept of promise-keeping is rooted in theories of promissory representatio
 
 While many studies of promise-keeping in the comparative context focus on the extent to which parties fulfill their platform promises [@ThomsonRoyedNaurinEtAl2017; @NaurinRoyedThomson2019], research in American politics tends to examine promises made by individual legislators, mostly by comparing political speech with legislative activity in Congress. In seminal work on this topic, @Sulkin2009 [-@Sulkin2011] studies the connection between legislators’ televised campaign ads and their bill introduction and co-sponsorship activity. Specifically, Sulkin evaluates whether legislators sponsor or introduce bills on topics that are similar to those on which they campaigned. This attention-based approach is thus more tractable for large-scale analysis than one that attempts to assess specific policy promises and similar to our approach.^[A different though closely related theoretical lens through which we can consider this relationship between words and deeds involves the canonical distinction in legislative studies between show-horses and work-horses [@Payne1980], in which show-horses seek publicity while doing minimal legislative work (words not deeds) and work-horses avoid publicity and focus on behind-the-scenes legislative work (deeds not words).] Sulkin finds encouraging evidence for "promise-keeping" --- what we call attention consistency. Across most issue areas, legislators who discussed those issues in televised ads were more likely to engage in both low-effort activities, such as signing on as a cosponsor to a bill, and high-effort activities, such as introducing a bill on that topic [@Sulkin2009; @Sulkin2011].
 
-<!--*COrmack Here(below)* ? TODO?--> 
-
 This attention-based approach to studying promise-keeping — focusing on whether legislators prioritize in office the issues they highlighted during their campaigns — has become a dominant framework in the literature. Rather than emphasizing policy *outcomes*, scholars conceptualize promise fulfillment in terms of legislative *effort*, such as bill sponsorship or co-sponsorship, which are more squarely within a legislator’s control. @Sulkin2011 defines promise-keeping as occurring "when legislators are active in Congress on the issues they prioritized in their campaigns," a view echoed by others who describe this as an "agenda-based conception, rather than a policy congruence–based conception" [@Harbridge2012]. In this view, "promise-keeping" is fundamentally about attention allocation, not policy success, a distinction that better isolates the extent to which legislators can act independently of external institutional constraints. Studies have followed this logic by operationalizing promise-fulfillment through various measures of attention, including sponsorship behavior and legislative advocacy [@Sulkin2011; @SulkinTestaUsry2015; @RussellWen2021; @PuljakRussell2024]. While some recent work incorporates legislative effectiveness as a more outcome-oriented measure [@SimasWrightKistnerHilden2025], the field remains largely focused on how legislators allocate their time and energy, an approach well suited to examining representational accountability in a complex institutional setting.
 
 Like promise-keeping, credit claiming is a form of attention consistency that facilitates accountability, especially as an activity that legislators pursue as part of their goal of achieving re-election [@Mayhew74]. By communicating with constituents about what they have done for their districts, legislators take ownership of their activities in office, working to craft an "impression of influence" that hopefully will lead to electoral rewards [@GrimmerMessingWestwood2012]. However, because the concept of credit claiming somewhat implies that legislators’ words and deeds are consistent, most studies of credit claiming have not focused on empirically assessing this consistency. Recent research on credit claiming has focused on a variety of communication formats, including press releases, social media, and constituent newsletters, to understand how legislators communicate with constituents about their work [@Grimmer2013; @Grimmer2013ajps; @GrimmerMessingWestwood2012; @GrimmerWestwoodMessing2014; @CrossonKaslovsky2024; @SimasWrightKistnerHilden2025]. These studies, as well as others that focus on congressional communication more broadly [@HuntMiler2025], show that members’ communication choices reflect both strategic considerations and representational goals. For example, a large body of work has recognized the importance of speech as representation [@HillHurley2002; @Miler2018], particularly for descriptive representation [@DietrichHayes2023; @Gamble2007; @KalafHughes2020; @PearsonDancey2011; @Vishwanath2025]. Here, speech performs its own unique representational function, apart from bringing attention to legislators' activities in Washington and in the district.
@@ -140,7 +139,7 @@ Although the work on promise-keeping and credit claiming discussed above has gre
 
 This section reviews what we know about the drivers of legislators' behind-the-scenes work with federal agencies to build expectations about the conditions under which words will be more or less consistent with deeds. These deeds include constituent casework and oversight of executive-branch policymaking and policy implementation. 
 
-Constituency casework, or helping constituents seek assistance from federal agencies, is a critical behind-the-scenes activity for members of Congress. Scholars describe casework as a representational activity that helps incumbents foster electoral support by strengthening the personal bond between a member and their constituents [@CainFerejohnFiorina1987; @Fenno1978]. Constituency service also provides members with opportunities to exercise informal oversight—flagging inefficiencies, identifying agency failures, and pushing for bureaucratic responsiveness [@McCubbinsSchwartz1984]. In this sense, it functions as a window into the federal bureaucracy, where the legislator acts as an intermediary between federal agencies and individual citizens. Despite its importance, this kind of behind-the-scenes work remains largely hidden from public view and unexplored in existing research.
+Constituency casework, or helping constituents seek assistance from federal agencies, is a critical behind-the-scenes activity for members of Congress. Scholars describe casework as a representational activity that helps incumbents foster electoral support by strengthening the personal bond between a member and their constituents [@CainFerejohnFiorina1987; @Fenno1978]. Constituency service also provides members with opportunities to exercise informal oversight—flagging inefficiencies, identifying agency failures, and pushing for bureaucratic responsiveness [@McCubbinsSchwartz1984; @Aberbach1990]. In this sense, it functions as a window into the federal bureaucracy, where the legislator acts as an intermediary between federal agencies and individual citizens. Despite its importance, this kind of behind-the-scenes work remains largely hidden from public view and unexplored in existing research.
 
 While empirical research on constituency service largely ceased in the 1980s, the last few years have seen a resurgence. For example, recent scholarship has demonstrated that allegations of Potomac Fever are ill-founded, with experienced legislators providing greater amounts of constituency service relative to their newly elected colleagues in Congress, even when the balance of their priorities shifts toward policy work [@JudgelordPowellGrimmer2025].^[A related stream of literature [@BernhardSulkin2018] and [@CrossonKaslovsky2024] focuses on "District Advocates" as a legislative style that "devotes their energy and resources to cultivating their districts" [@BernhardSulkin2018, pg. 47].] Additionally, constituency service varies based on the district in which constituents live, the party of their legislator, demographic characteristics of both the member and constituents, and campaign contributions from relevant industry PACs [@Lowande2018JOP; @Lowande2018APSR; @LowandeRitchieLauterbach2018; @Powell2023FERC; @SnyderJudgeLordPowellGrimmer2025].
 
@@ -149,10 +148,6 @@ Beyond constituency service, legislators' work with federal agencies also includ
 Because this contact with federal agencies can serve three different purposes—constituency service, policymaking, and oversight—members of Congress may engage in this communication strategically and in service of their other goals or institutional responsibilities. Membership on an oversight committee is one institutional role likely to matter in this context. Members who sit on a committee overseeing a particular agency may face greater pressure or incentives to monitor and engage with that agency, both publicly and privately. In such cases, consistency may stem less from personal priorities than from institutional responsibilities. While the oversight literature often emphasizes Congress’s failure to systematically monitor the bureaucracy [@McCubbinsSchwartz1984], it also attributes this failure to weak political incentives to prioritize oversight [@Evans1994]. If oversight offers a political payoff, such as credit claiming or demonstrating responsiveness, legislators will likely publicize it. Committee membership may therefore encourage attention consistency not only through institutional obligation but also as a strategic credit-claiming opportunity. Alternatively, consistency for these members may be associated with an underlying interest in the agency that drives both engagement and committee membership.
 
 Legislators also, of course, have policy goals beyond those informed by their institutional responsibilities. They may be interested in influencing the bureaucracy for ideological reasons. As such, there are two possibilities for how the relationship between words and deeds may be conditional on the ideological similarity or dissimilarity between the legislator and the agency in question. One possibility is that legislators are more likely to highlight agencies whose missions align with their ideological preferences. If legislators use newsletters primarily as vehicles for credit claiming, they may be more likely to discuss agencies with which they are ideologically aligned. For example, a conservative member might claim credit for the expansion of a military base but remain silent on a climate change grant from the EPA. A liberal member might do the opposite. By this logic, we would expect consistency to be strongest when legislators and agencies are ideologically aligned. Alternatively, legislators may use newsletters more for oversight and position-taking than for credit claiming. Prior research shows that behind-the-scenes work is mostly constituency service [@JudgelordPowellGrimmer2025; @LowandeRitchieLauterbach2018], which may not be the focus of legislators' public communications. If legislators are more likely to highlight their oversight and accountability work than constituency service in their newsletters, then attention consistency may be stronger when legislators and agencies are ideologically distant.
-
-<!-- Need to develop the below paragraph more, or move it to a different place
-
-It is important to note that the constituency service function of legislators’ communication with federal agencies may overlap with ideological and oversight functions. It is likely that members’ agency correspondence includes at least some constituent complaints and casework requests that trigger “fire alarms” and bring their attention to issues within agencies, thus functioning as a form of oversight [@McCubbinsSchwartz1984; @Aberbach1990]. -->
 
 While there is much work on credit claiming and, to a lesser extent, promise-keeping, we know less about how legislators talk to constituents about specific federal agencies. Existing studies have examined how members discuss oversight of major health programs such as Medicare and Medicaid [@CormackHeath2021] and pursue benefits for constituents [@Rosenstiel2025]. More directly related to our focus, studies have also compared legislators’ communications about veterans’ issues with their corresponding activities [@Cormack2018; @Cormack2021]. Building on this work, we extend the analysis across a broader set of federal agencies and link legislators’ public communications to their private interactions with those agencies. Thus, our primary expectation that legislators’ words and deeds align rests on studies of credit claiming and promise-keeping that have investigated other outcomes (legislative activity and legislative speech) and found at least some degree of alignment between words and deeds [@Sulkin2009; @Sulkin2011; @Grimmer2013; @SimasWrightKistnerHilden2025; @HuntMiler2025]. 
 
@@ -174,39 +169,17 @@ Alternatively, legislators may *under*-communicate about agencies they engage wi
 A mismatch between words and deeds has several potential normative implications. Constituents rely on these communications to form beliefs about what their representatives actually do and to hold them accountable for it. When routine but consequential activities like constituency service are not communicated, constituents develop an incomplete picture of representation, which undermines their ability to hold representatives accountable. Members who choose not to talk about the work they are doing not only forgo credit claiming opportunities, but they also obscure one of the most direct ways that members of Congress can help individual citizens. The practical consequence of this omission is that constituents who are unaware that legislators can intervene with federal agencies are less likely to seek that assistance themselves, thereby limiting access. This issue is compounded by unequal engagement. Access to newsletters and similar communications already requires a baseline level of political knowledge and interest. If even relatively attentive constituents are not exposed to information about these services, those with lower levels of knowledge, who may have a greater need for assistance, are even less likely to learn about them. Thus, gaps between legislators’ activities and their communications can reinforce inequalities in who benefits from representation.
 
 
-
-<!-- OVERSIGHT DATA IS INCOMPLETE 
-
--   H3 - OVERSIGHT COMMITTEE: Members will show more attention to agencies under the jurisdiction of an oversight committee on which they serve.
-Members will pay closer attention to agencies under the jurisdiction of the reporting committee on which they serve.
--->
-
-
-
-<!--THESE WOULD BE EASY TO DO. JUST COPY THE EXISTING SET OF MODELS IN REPLICATION.R AND INTERACT THEM WITH log(inbox_count + 1) AS I DID WITH THE IDEOLOGY MEASURES. However, I AM NOT SURE THAT THE PAYOFF IS SUPER CLEAR, AND IT WOULD TAKE MORE WRITING TO MOTIVATE THESE ANALYSES, SO PERHAPS WE'LL HOLD OFF FOR NOW. 
-
--   H4 - PRESTIGE COMMITTEE: 
-
--   H5 - COMMITTEE LEADERSHIP: 
--   H6 - SENIORITY: 
--->
-
-
-<!-- FOR THE FUTURE: 
-- We should create a combined leadership variable that includes both committee leaders (chairs & ranking members) and top party leaders (speaker, maj leader, min leader, maj whip, min whip)
--->
 # Data
 
 The focus of this project is on comparing the words and deeds of members of Congress. To that end, we linked our primary explanatory variable of words in the form of congressional newsletter data to our deeds outcome measure of behind-the-scenes legislator engagement with federal agencies.
 
 ## Dependent Variable: Legislator Requests to Federal Agencies
 
-To measure legislators' behind-the-scenes engagement with federal agencies, we use replication data from @JudgelordPowellGrimmer2025  on legislator requests to federal agencies [@corData]. These data come from Freedom of Information Act (FOIA) requests filed with all federal departments, agencies, and sub-agencies for all records of incoming communication from members of Congress between January 1, 2007, and the date of the request. These contacts are mostly requests from individual legislators, but they also include committee chairs writing in their capacity as committee chairs and groups of legislators. We aggregated the sub-agency units to the level at which they are discussed in public discourse (often the Department), resulting in a total of `r n_agency` agencies.^[For example, legislator requests to the VA's National Cemetery Administration is included in counts of the VA, since burial assistance would be discussed under the broader catagory of "VA benefits," but CDC is not included in the counts of DHHA, becasue CDC is discussed as a distinct entity in public discourse. See Appendix table @tab-XXXXX.]   Following @JudgelordPowellGrimmer2025, we use a count of all requests a legislator sent to each agency in a year. These requests include constituency service work, policy work, and oversight work.^[@JudgelordPowellGrimmer2025 analyzed the content of these requests and found that: 71\% was constituency service work on behalf of an individual constituent, 7\% was constituency service work on behalf of a nonprofit or local government, 6\% was constituency service work on behalf of a corporation, 13\% was general policy work, and 3\% was policy work related to corporations. The data do not code for oversight work, so the proportion of the requests involving oversight of federal agencies is unknown.] As a robustness check, we also calculate the percentage of that legislator’s total requests directed to each agency to examine the *relative* distribution of attention.^[Because percentage-based measures treat attention as a fixed budget and introduce interdependence across agencies, we also explicitly model legislators' *distributions* of attention across agencies using Dirichlet regression as a robustness check. Both analyses of the relative *distribution* of attention across agencies show similar results to the main analysis using *counts* and are available in the Supplemental Appendix.]
+To measure legislators' behind-the-scenes engagement with federal agencies, we use replication data from @JudgelordPowellGrimmer2025  on legislator requests to federal agencies [@corData]. These data come from Freedom of Information Act (FOIA) requests filed with all federal departments, agencies, and sub-agencies for all records of incoming communication from members of Congress between January 1, 2007, and the date of the request. These contacts are mostly requests from individual legislators, but they also include committee chairs writing in their capacity as committee chairs and groups of legislators. We aggregated the sub-agency units to the level at which they are discussed in public discourse (often the Department), resulting in a total of `r n_agency` agencies.^[For example, legislator requests to the VA's National Cemetery Administration is included in counts of the VA, since burial assistance would be discussed under the broader category of "VA benefits," but CDC is not included in the counts of DHHA, because CDC is discussed as a distinct entity in public discourse. See Table 2 in the Supplemental Appendix.]   Following @JudgelordPowellGrimmer2025, we use a count of all requests a legislator sent to each agency in a year. These requests include constituency service work, policy work, and oversight work.^[@JudgelordPowellGrimmer2025 analyzed the content of these requests and found that: 71\% was constituency service work on behalf of an individual constituent, 7\% was constituency service work on behalf of a nonprofit or local government, 6\% was constituency service work on behalf of a corporation, 13\% was general policy work, and 3\% was policy work related to corporations. The data do not code for oversight work, so the proportion of the requests involving oversight of federal agencies is unknown.] As a robustness check, we also calculate the percentage of that legislator’s total requests directed to each agency to examine the *relative* distribution of attention.^[Because percentage-based measures treat attention as a fixed budget and introduce interdependence across agencies, we also explicitly model legislators' *distributions* of attention across agencies using Dirichlet regression as a robustness check. Both analyses of the relative *distribution* of attention across agencies show similar results to the main analysis using *counts* and are available in the Supplemental Appendix.]
 
 
 ## Primary Explanatory Variable: Attention to Federal Agencies in Congressional Newsletters
 
-<!-- FIXME this is not the same number as in the appendix--> 
 We use 150,581 e-newsletters from the DCInbox Project [@Cormack2017; @Cormack2025] from the 111th – 116th Congresses to identify mentions of federal agencies by members of Congress. Newsletters are one of the most direct ways in which members communicate with constituents. They are of relatively low cost to write, do not require the member to travel to speak, and can be drafted by staff. They also do not
 require the use of the franking privilege, giving members and their
 staff greater control over the frequency of these
@@ -225,12 +198,8 @@ Each of these is included within our list of potential aliases.^[When listing al
 By only coding for the agency’s full name, we would have missed most of its mentions within the newsletter data. We count the number of newsletters from each legislator that mentioned each agency per year, as well as the percentage of agency-mentioning newsletters in which that agency appeared.
 
 
-The dataset includes `r n_legislators_years` legislator-year observations  (`r n_legislators` legislators).^[About 300 of the possible ' r n_legislators_congress` legislator-congress pairs in this timeframe are not in the DCInbox data. To understand the reasons for missingness, we manually verified the absence of these newsletters and assessed the cause by checking the DCInbox site for each missing member-Congress pair and searching archived versions of these legislators' websites on the Internet Archive's Wayback Machine to confirm whether they had published newsletters during that period. These omissions occur for several reasons. Some legislators did not offer a newsletter subscription during certain Congresses, meaning they likely did not publish any newsletters. Others were sworn in late or initially used basic websites that lacked a subscription option. Subscription links also varied widely in placement and labeling, making them easy to overlook—one member, for instance, required filling out a survey to subscribe, while others had links embedded in small header text. Many of the missing members joined Congress later in the term, often as late as August, November, or December, and either had no opportunity to publish newsletters or had no newsletters collected by the DC Inbox Project.]
+The dataset includes `r n_legislators_years` legislator-year observations  (`r n_legislators` legislators).^[About 300 of the possible `r n_legislators_congress` legislator-congress pairs in this time-frame are not in the DCInbox data. To understand the reasons for missingness, we manually verified the absence of these newsletters and assessed the cause by checking the DCInbox site for each missing member-Congress pair and searching archived versions of these legislators' websites on the Internet Archive's Wayback Machine to confirm whether they had published newsletters during that period. These omissions occur for several reasons. Some legislators did not offer a newsletter subscription during certain Congresses, meaning they likely did not publish any newsletters. Others were sworn in late or initially used basic websites that lacked a subscription option. Subscription links also varied widely in placement and labeling, making them easy to overlook—one member, for instance, required filling out a survey to subscribe, while others had links embedded in small header text. Many of the missing members joined Congress later in the term, often as late as August, November, or December, and either had no opportunity to publish newsletters or had no newsletters collected by the DC Inbox Project. Member-agency-year combinations with no newsletter activity for a given agency are assigned a count of zero, but member-years with no newsletters observed are excluded from the analysis entirely.]
  
-
-<!---
-I think it would be helpful to characterize the variation in the inbox data similarly to how we characterize the variation in the correspondence data. For example, what are the top agencies, who are the top members, and are these the same agencies and members we see in the correspondence data?  How much difference is there between the high and low-performing members? How about among senators? (For those last two, we can copy code for descriptive figures from the correspondence descriptions.qmd file) 
--->
 
 ### Examples of Agency Attention in Newsletters
 
@@ -316,7 +285,7 @@ We also control for whether legislators are members of the president's party. It
 
 During our time period of interest, the average House
 member published 55 e-newsletters, and the average senator
-published 45 e-newsletters. @fig-avg-mentions-chamber presents variation in attention to federal agencies. Specifically, it shows the Average annual mentions of federal agencies in newsletters (counting each agency only once per newsletter) from House members (a), senators (b), and the average number of contacts with federal agencies from House members (c) and senators (d). While legislators in both chambers regularly mention federal agencies in their newsletters and contact agencies, there is massive variation across legislators in the frequency of both newsletter mentions and contacts.
+published 45 e-newsletters. @fig-avg-mentions-chamber presents variation in attention to federal agencies. Specifically, it shows the average annual mentions of federal agencies in newsletters (counting each agency only once per newsletter) from House members (a), senators (b), and the average number of contacts with federal agencies from House members (c) and senators (d). While legislators in both chambers regularly mention federal agencies in their newsletters and contact agencies, there is massive variation across legislators in the frequency of both newsletter mentions and contacts.
 
 ```{r}
 #| label: fig-avg-mentions-chamber
@@ -356,7 +325,8 @@ knitr::include_graphics(here::here("docs", "figs", "avg-corr-agency_year-1.png")
 
 Attention to agencies shifts with current events that make those agencies
 more salient to legislators and their constituents. For example, @fig-total-mentions
-demonstrates shifts in attention due to the VA wait time scandal.
+demonstrates shifts in attention due to the VA wait time scandal in 2014 [@Vox2014] Panel a shows that newsletter mentions of the Department of Veterans Affairs peaked in 2014. Panel b shows that requests to the VA increased in 2014 and most sharply in 2015. Members’ public communication and behind-the-scenes engagement with the VA were already rising, but rose even more steeply after the scandal broke. This is an example of attention consistency. 
+
 
 ```{r}
 #| fig-cap: "Congressional Attention to Selected Federal Agencies Over Time"
@@ -375,36 +345,6 @@ knitr::include_graphics(here::here("docs", "figs", "total-corr-1.png"))
 
 ```
 
-@fig-total-mentions (a) shows that newsletter mentions of the Department of Veterans Affairs peaked during the VA Scandal in 2014 [@Vox2014]. Panel b shows that requests to the VA increased in 2014 and most sharply in 2015. Members’ public communication and behind-the-scenes engagement with the VA were already rising, but rose even more steeply after the scandal broke. This is an example of attention consistency. 
-<!--
-Similarly, panel (c) shows that, following a relatively stable number of mentions each year, the Department of Health and Human Services experienced an exponential spike in newsletter mentions during the 2020 COVID-19 pandemic, reflecting the
-increase in demand for services from DHHS and its subagencies, including the Centers for Disease Control and Prevention (CDC).
-Panel (d) shows declining contacts with DHHS in the first Trump administration, until 2020, when members of Congress started contacting the agency again at higher rates (though not nearly as dramatic an increase as they were talking about DHHS in their newsletters, reflecting less attention consistency). 
---> 
-
-<!--
-```{r}
-#| label: fig-mentions-chamber
-#| fig-cap: "Chamber Average Attention to Selected Federal Agencies Over Time"
-#| fig-subcap: 
-#|   - "VA House and Senate"
-#|   - "DHHS House and Senate"
-#| layout-ncol: 2
-#| out-width: 100%
-
-
-
-
-knitr::include_graphics(here::here("docs", "figs", "mentions-chamber-va-1.png"))
-knitr::include_graphics(here::here("docs", "figs", "mentions-chamber-hhs-1.png"))
-
-```
-
-We calculated the chamber mean for total attention to these agencies
-over time. As illustrated in @fig-mentions-chamber, House and Senate attention to these agencies follows similar patterns, with some, but not much variation between chambers for the same agency. 
---> 
-
-
 
 # Analysis
 
@@ -418,12 +358,9 @@ of interest, in this case, causality could go multiple ways. Legislators may wis
 draw their constituents' attention to their oversight work, or they may
 generate demand for constituency service by advertising their services
 in their newsletters. Indeed, our theory posits a latent interest in
-particular agencies at particular times that may drive both behaviors.
-
-<!--Rochelle: I don't think we need the sentence commented out below: -->
-<!--Our interest is in modeling the relationship between public-facing
+particular agencies at particular times that may drive both behaviors. Our interest is in modeling the relationship between public-facing
 communication with constituents and actions that legislators take as
-representatives.-->
+representatives.
 
 Because the outcome (the number of times each legislator contacts each agency per year) is a count and the data are overdispersed, we estimate a negative binomial model: 
 
@@ -456,10 +393,6 @@ agencies.
 Assuming that legislators' trends in the number of requests to a given
 agency and their attention to it follow parallel paths over time, $\boldsymbol{\beta}_{1}$ represents the average correlation between newsletter mentions of a given agency and requests to that agency.
 
-
-<!--
-I hope the regression code in the "replication.qmd" is clear enough that you can modify it as needed — feel free to copy a whole section and create a modified set of models, just make sure to give it and the models a new name. 
--->
 
 
 ## Public Attention to Agencies Correlates with Action
@@ -502,7 +435,7 @@ then the estimates from Model 1 confound legislators' overall ability
 with their attention dynamics. To address potential confounding, Model 2 (column 2 of @tbl-modelsideooversightREVISED) shows the
 difference-in-differences specification in @eq-diff1.
 
-@fig-predictions-base-1 shows the predicted number of agency requests at different levels of newsletter attention, holding other variables at modal values. Legislators who mention an agency in more of their newsletters are predicted to make higher numbers of formal requests to that agency. <!--Since the dependent variable is logged, higher values represent proportional rather than fixed increases in predicted requests.--> <!--IS "PROPORTIONAL" TRUE?--> 
+@fig-predictions-base-1 shows the predicted number of agency requests at different levels of newsletter attention, holding other variables at modal values. Legislators who mention an agency in more of their newsletters are predicted to make higher numbers of formal requests to that agency. 
 
 ```{r}
 #| fig-cap: "Predicted Number of Total Requests to Federal Agencies by Newsletter Mentions (Cross Sectional), 2007-2020"
@@ -594,8 +527,6 @@ This paper examines the question of whether legislators' words match their deeds
 Our findings of attention consistency accord with the literature on promise-keeping [@Sulkin2009;@Sulkin2011], showing alignment between legislators' public attention and their work behind the scenes, reflecting a link between public signaling and substantive contact with federal agencies. Our findings are also consistent with previous research on credit claiming. Building on @Grimmer2013, we show that legislators' actual activities are not separate from the things for which they claim credit. The degree to which the level of attention in newsletters is associated with private correspondence suggests that newsletters serve as an extension of the behind-the-scenes work, rather than an empty vehicle for political self-promotion. Hence, the impressions of influence legislators craft--at least when it comes to their work with federal agencies--are not hollow.
 
 We find that attention consistency persists even when accounting for differences in agency or member ideology. Contrary to our expectations, we find little evidence that ideological alignment or distance conditions the relationship between newsletter attention and agency requests. Instead, ideology is associated with the volume and distribution of attention: legislators devote more overall attention and a greater percentage of requests to aligned agencies and avoid those that are ideologically distant. Importantly, these ideological factors do not condition the relationship between newsletters and requests, and the consistency between public and private attention holds across ideological contexts. In both cases, these patterns suggest that while ideology is associated with which agencies members choose to devote their attention and to what degree they do so, once they have made a decision, their words and deeds remain closely aligned.
-
-<!--If we do not have a statistically significant interaction between oversight x logged newsletters, everything from here on needs to be adjusted as institutional roles don't matter for AC-->
 
 While ideology does not affect attention consistency, we find that institutional roles do matter, mainly when it comes to service on oversight committees. Legislators sitting on committees with oversight jurisdiction over specific agencies send substantially more requests to those agencies than do their non-oversight colleagues. We find oversight roles are associated with a higher baseline volume of agency requests. However, the relationship between newsletter attention and requests is not additive for oversight members: additional mentions in newsletters correspond to a much smaller increase in requests compared to non-members. This pattern suggests that legislators with a preexisting interest in an agency both highlight that agency in newsletters and pursue positions on oversight committees, meaning the effect we observe likely reflects legislators' underlying preferences rather than simply being a case of committee membership amplifying the newsletter–request link.
 
