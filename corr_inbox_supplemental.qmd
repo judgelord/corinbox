@@ -1,9 +1,13 @@
 ---
 title: "Supplemental Materials"
-format: pdf
+format: 
+  pdf:
+    number-sections: true
+    include-in-header:    
+      text: |
+        \renewcommand{\thesection}{\Alph{section}}
 toc: true
-toc-depth: 2       # Adjust depth of headings shown in the TOC
-number-sections: true
+toc-depth: 2       ## Adjust depth of headings shown in the TOC
 fontsize: 11pt
 geometry: margin=1in
 bibliography: "assets/congress2019.bib"
@@ -14,7 +18,7 @@ execute:
 ---
 
 ```{r knit-options}
-# inline numbers round to 2, comma at thousands
+## inline numbers round to 2, comma at thousands
 knitr::knit_hooks$set(inline = function(x) {
   if (is.na(as.numeric(x))) {
     return (x)
@@ -25,36 +29,41 @@ knitr::knit_hooks$set(inline = function(x) {
         )
 })
 
-# Ns and means for use in inline code
+## Ns and means for use in inline code
 load(here::here("data", "means.Rdata"))
 
-# regression table formatting function saved from replication.qmd
+## regression table formatting function saved from replication.qmd
 load(here::here("data", "modelsummary.Rdata"))
 
 
 library(scales)
 library(tidyverse)
+library(kableExtra)
+
 ```
 
 \clearpage
 
-# Identifying Agency Mentions in Members' Newsletters
 
-## Newsletter Collection and Missingness
+# Methods, Data, and Descriptive Statistics
+
+## Identifying Agency Mentions in Members' Newsletters
+
+### Newsletter Collection and Missingness
 
 We use 150,581 newsletters collected by the DC Inbox Project
 (Cormack 2025) from the 111th – 116th Congresses to identify mentions of
 federal agencies by legislators in Congress. While the dataset includes r n_legislators legislators, approximately 300 legislator–Congress pairs are missing. To investigate the reasons for this missingness, we manually verified each absence by:
 
-1. Searching the legislator’s DCInbox page for the relevant Congress.
+1. Searching the legislator's DCInbox page for the relevant Congress.
 
-2. Visiting the Internet Archive’s Wayback Machine to inspect their official website during the relevant time period.
+2. Visiting the Internet Archive's Wayback Machine to inspect their official website during the relevant time period.
 
 3. Checking for the presence of a newsletter subscription link.
 
-In many cases, legislators did not offer a subscription link, suggesting they did not regularly send constituent newsletters. Others entered Congress late in the term or transitioned from special elections and were unlikely to have had time to establish a newsletter program. A few newsletters may have existed but were not collected by DCInbox due to inconsistent formatting or accessibility barriers (e.g., buried subscription links or survey-gated access).
+These omissions occur for several reasons. Some legislators did not offer a newsletter subscription during certain Congresses, meaning they likely did not publish any newsletters. Others were sworn in late or initially used basic websites that lacked a subscription option. Subscription links also varied widely in placement and labeling, making them easy to overlook—one member, for instance, required filling out a survey to subscribe. In contrast, others had links embedded in small header text. Many of the missing members joined Congress later in the term, often as late as August, November, or December, and either had no opportunity to publish newsletters or had no newsletters collected by the DC Inbox Project. Member-agency-year combinations with no newsletter activity for a given agency are assigned a count of zero. Member-years with no newsletters observed are excluded from the analysis entirely.
 
-## Identifying Mentions of Federal Agencies
+### Identifying Mentions of Federal Agencies
 
 To identify mentions of federal agencies in the newsletter data, we used a dictionary-based
 keyword matching approach. We created a dictionary of agency aliases that includes the full formal names of agencies (for example, “Department of Veterans Affairs”), as well as commonly used abbreviations and acronyms (such as “VA”) and widely recognized nicknames (like “Veterans Affairs” or “the Census”). These aliases were compiled manually using several sources, including official agency websites, Congressional Research Service reports, prior literature on executive branch oversight, and phrasing patterns observed in the newsletters.
@@ -67,13 +76,12 @@ To improve accuracy, we excluded false positives resulting from common English w
 
 \addcontentsline{toc}{subsection}{Examples of Agency Aliases Used for Newsletter Coding}
 
-
-Examples of Agency Aliases Used for Newsletter Coding
+: Examples of Agency Aliases Used for Newsletter Coding {#tbl-aliases}
 
 | Cabinet-Level Agency            | Sub-Agency                         | Alias Examples                                                                  |
 |--------------------------------|------------------------------------|----------------------------------------------------------------------------------|
 | Department of Veterans Affairs | —                                  | Department of Veterans Affairs, Veterans Affairs, VA, the VA                     |
-| Department of Commerce         | U.S. Census Bureau                 | US Census Bureau, United States Census, CEN, the Census, Census Bureau          |
+| Department of Commerce         | US Census Bureau                 | US Census Bureau, United States Census, CEN, the Census, Census Bureau          |
 | Department of Justice          | Bureau of Alcohol, Tobacco, Firearms and Explosives | ATF, Bureau of Alcohol, Tobacco, Firearms and Explosives, Alcohol Tobacco and Firearms |
 | Department of Agriculture      | Office of Inspector General        | USDA OIG, USDA Inspector General, Agriculture Inspector General                 |
 | Department of Education        | —                                  | Department of Education, Education Department, DOE                               |
@@ -81,9 +89,46 @@ Examples of Agency Aliases Used for Newsletter Coding
 | Department of Health and Human Services | Centers for Disease Control and Prevention | CDC, Centers for Disease Control, the CDC                            |
 
 
-\newpage
+\clearpage
 
-# Total Letters, Agency Mentions, and Agency Contacts
+
+## Aggregation of Agencies
+
+Aliases for agencies were originally coded at the sub-agency level using @tbl-aggregation as a crosswalk. We then aggregated sub-agencies to their parent cabinet-level department to match the level at which data from other sources used in the analysis were coded. For example, the Centers for Disease Control (CDC) and the Food and Drug Administration (FDA) were both aggregated to the Department of Health and Human Services (DHHS). Independent agencies that do not belong to a cabinet department, such as Amtrak and the American Battle Monuments Commission, were kept as their own separate categories.
+
+\addcontentsline{toc}{subsection}{Aggregation of Sub-Agencies to Cabinet-Level Agencies}
+
+```{r}
+#| label: tbl-aggregation
+#| tbl-cap: "Aggregation of Sub-Agencies to Cabinet-Level Agencies"
+#| out-width: 100%
+#| cache: false
+
+load(here::here("data", "crosswalk.rda"))
+load(here::here("data", "corr_main.Rdata"))
+
+crosswalk |> 
+  group_by(mainagency_tags, main_agency_acronym) |>
+  summarise(corr_agencies = paste(na.omit(department_agency_acronym), collapse = ", "), .groups = "drop") |>
+  filter(main_agency_acronym %in% corr_main$main_agency_acronym) |>
+  arrange(main_agency_acronym) |>
+  kable(col.names = c("Cabinet-Level Agency", "Acronym", "Sub-Agencies"),
+      caption = "Aggregation of Sub-Agencies to Cabinet-Level Agencies",
+      format = "latex",
+      booktabs = TRUE,
+      longtable = TRUE) |>
+  kable_styling(latex_options = c("striped", "repeat_header")) |>
+  column_spec(1, width = "4cm") |>
+  column_spec(2, width = "2cm") |>
+  column_spec(3, width = "9cm")
+
+
+```
+
+
+\clearpage
+
+## Total Letters, Agency Mentions, and Agency Contacts
 
 @tbl-counts reports yearly totals of members' electronic newsletters, newsletters mentioning agencies, and members' private agency contacts used in the analysis.
 
@@ -101,7 +146,7 @@ knitr::kable(
   yearly_table,
   format = "latex",
   booktabs = TRUE,
-  align = c("c","c","c","c")
+  align = c("c", "c", "c", "c")
 ) %>%
   kable_styling(position = "center")
 
@@ -110,12 +155,18 @@ knitr::kable(
 \addcontentsline{toc}{subsection}{Counts of Total Letters, Agency Mentions, and Agency Contacts}
 
 
-\newpage
 
-# Data Availability by Source
+
+## Data Availability by Source
+
+@tbl-databysource summarizes the availability of data across our four sources for each agency in the analysis. Correspondence counts come from @JudgelordPowellGrimmer2025, which tracks legislator requests to federal agencies. Newsletter mention counts are drawn from the DC Inbox Project [@Cormack2017; @Cormack2025], which collected and archived congressional email newsletters. Oversight committee membership and leadership data were compiled by combining committee assignment records from @StewartWoon2017 and @unitedstates with committee jurisdiction data from @LewisSelin2012. Agency ideology scores are from @RichardsonClintonLewis2018, which estimates the ideological positions of federal agencies based on appointee characteristics. Agencies for which data from a given source are available are indicated with an "X" in @tbl-databysource.
+
+\clearpage
+
+\addcontentsline{toc}{subsection}{Data Availability By Source}
 
 ```{r}
-#| label: tbl-databusource
+#| label: tbl-databysource
 #| tbl-cap: "Data Availability By Source"
 #| out-width: 100%
 #| cache: false
@@ -141,11 +192,223 @@ kable(
 ```
 
 
+\clearpage
+
+
+## Distribution of Underlying Data
+
+@fig-geom_dist shows the distribution of members and agencies in our sample by ideology. The top left panel shows the distribution of member ideology scores in our sample. The top right panel shows the distribution of legislator requests by the ideology of the requesting member, and the middle left panel shows the distribution of newsletter mentions by the ideology of the member writing the newsletter, suggesting that conservative members account for somewhat more newsletter activity in our sample. The middle right panel shows that there are more agencies in our sample with liberal ideology scores than conservative ones. Despite this, the bottom left panel shows that most correspondence requests are directed toward the fewer conservative-leaning agencies. Finally, the bottom right panel shows the distribution of newsletter mentions by agency ideology. The sharp spike at the far right reflects the outsized role of the Department of Defense, which has the most conservative ideology score in our sample and is by far the most frequently mentioned agency in member newsletters.
+
+\addcontentsline{toc}{subsection}{Distributions of Data and Related Ideology}
+
+```{r}
+#| label: fig-geom_dist
+#| fig-cap: "Distributions of Data and Related Ideology"
+#| out-width: 100%
+#| cache: false
+#| fig-width: 7
+#| fig-height: 9
+
+readRDS(here::here("docs", "figs", "geom_dist_plot.rds"))
+
+
+```
+
+\clearpage
+
+# Alternative Models and Robustness Checks
+
+## Is consistency conditional on institutional positions, partisanship, or ideology? 
+
+<!--Rochelle 8/12: are we cutting all but the main hypothesis? So we wouldn't need the two paragraphs below? Or we could rework them into a footnote that goes in the supplementary materials-->
+
+Membership on an oversight committee is one institutional role that could affect both words and deeds. Legislators who sit on a committee overseeing a particular agency may face greater pressure or incentives to monitor and engage with that agency, both publicly and privately. This could shape the interpretation of our main findings with respect to the causes of attention consistency. On the one hand, preexisting policy interests could lead to all three behaviors: joining a committee that oversees an agency, working privately with that agency, and communicating publicly with that agency. On the other hand, being assigned to a committee may have additional causal force in increasing both public and private behavior by shaping oversight and credit-claiming opportunities. In this sense, alignment may stem from institutional responsibilities instead of (or in addition to) personal priorities. While the oversight literature often emphasizes Congress's failure to systematically monitor the bureaucracy [@McCubbinsSchwartz1984], it attributes this failure to weak political incentives to prioritize oversight [@Evans1994]. If oversight offers a political payoff, such as credit claiming or demonstrating responsiveness, legislators will likely publicize it. 
+
+
+ - **H2 - Conditional on Oversight Role**: The correlation between legislators' behind-the-scenes work with federal agencies and their attention to those agencies in constituent newsletters will be stronger when the legislator serves on a committee with oversight jurisdiction over the agency.
+ 
+
+Legislators also, of course, have policy goals beyond those informed by their institutional positions. They may be interested in influencing the bureaucracy for ideological reasons. Ideological alignment between the legislator and the agency may condition the relationship between words and deeds in two ways. First, legislators may be more likely to highlight their work with agencies whose missions align with their ideology. If legislators use newsletters primarily as vehicles for credit claiming, they may be more inclined to discuss agencies that their voters perceive as ideologically aligned. For example, a conservative member might claim credit for the expansion of a military base but remain silent on a climate change grant from the EPA. A liberal member might do the opposite. By this logic, we would expect consistency to be strongest when legislators and agencies are ideologically aligned. 
+Alternatively, legislators may use newsletters more to highlight oversight and position-taking than for credit claiming. Prior research shows that behind-the-scenes work is mostly constituency service [@JudgelordPowellGrimmer2025], which may not be the focus of legislators' public communications. If legislators are more likely to highlight their oversight and accountability work than constituency service in their newsletters, then attention consistency may be stronger when legislators and agencies are ideologically distant. 
+
+<!--Rochelle 8/13: I condensed H3a and H3b like this - not sure if this is what we were thinking? -->
+
+ - **H3a(b) - Conditional on Ideological Alignment (Disagreement)**: The correlation between legislators' behind-the-scenes work with federal agencies and their attention to those agencies in constituent newsletters will be stronger (weaker) when the legislator is (not) ideologically aligned with the agency. -->
+
+<!-- - **H3b - Conditional on Ideological Disagreement**: The correlation between legislators' behind-the-scenes work with federal agencies and their attention to those agencies in constituent newsletters will be stronger when the legislator is *not* ideologically aligned with the agency. -->
+
+
+We find that attention consistency persists even when accounting for differences in agency or member ideology. Contrary to our expectations, we find little evidence that ideological alignment or distance conditions the relationship between newsletter attention and agency requests. Instead, ideology is associated with the volume and distribution of attention: legislators devote more overall attention and a greater percentage of requests to aligned agencies and avoid those that are ideologically distant. Importantly, the consistency between public and private attention holds across ideological contexts. These patterns suggest that while ideology is associated with the agencies to which members choose to devote their attention and to what degree they do so, once they have made a decision, their words and deeds remain closely aligned.
+
+Similarly, we find that attention consistency persists after accounting for service on a committee with oversight jurisdiction over an agency. Again, contrary to our expectations, we find little evidence that committee oversight service conditions the relationship between words and deeds. Legislators sitting on committees with oversight jurisdiction over specific agencies send substantially more requests to those agencies than do their non-oversight colleagues. However, the relationship between newsletter attention and requests does not vary by oversight committee service. 
+ 
+\clearpage
+
+### Does Having an Oversight Role Explain the Relationship between Public Communication and Private Action?
+
+
+```{r}
+#| label: tbl-modelsideooversightREVISED
+#| tbl-cap: "Newsletter Attention and Requests to Federal Agencies"
+#| out-width: 100%
+#| cache: false
+
+
+load(here::here("models", "modelsideooversightR.Rdata"))
+
+library(modelsummary)
+
+modelsummary(modelsideooversightR,
+             center_rows = 20:30,
+             gof_omit = ".*",
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "Negative binomial regression models. Models 1, 3, and 5 show the average differences across legislators. Models 2 and 4 present the difference-in-differences estimates."))
+
+
+
+#beta <- beta |> dplyr::rename(inbox_count = `log(inbox_count + 1)`)
+
+```
+
+
+@tbl-modelsideooversightREVISED examines whether the relationship between public communication and private action differs when a legislator holds an oversight role over an agency. We assess this by interacting our main predictor (logged newsletter attention) with an indicator for whether the legislator serves on an oversight committee with jurisdiction over the agency (Models 3 and 4 of @tbl-modelsideooversightREVISED). We find that the Oversight x Newsletter interaction term is near zero and not significant; thus, we fail to reject the null hypothesis of no conditional relationship and find no support for H2 in either the cross-sectional or difference-in-differences model specification. <!--This allows us to test whether legislators have different levels of attention consistency toward the agencies they actively oversee. Columns 3 and 4 of @tbl-modelsideooversightREVISED present estimates of the correlation between attention to agencies in constituent newsletters and work with that agency, conditional on oversight status. The interaction term oversight × logged newsletter attention tests the hypothesis that the relationship between newsletter mentions and oversight committee membership is near zero and not significant; thus, we fail to reject the null hypothesis of no conditional relationship and find no support for H2 in either the cross-sectional or difference-in-differences model specification.-->
+
+The coefficient on logged newsletter attention remains consistently positive and statistically significant across all model specifications, further supporting the robustness of our attention consistency findings even when controlling for legislators' oversight roles. <!--In the cross-sectional model, the committee oversight coefficient is positive, indicating that legislators serving on committees with jurisdiction over an agency have a higher baseline amount of requests to that agency. Weaker attention consistency (smaller coefficient) in the difference-in-differences model may reflect a preexisting relationship: legislators with an interest in a given agency may be more likely to pursue relevant oversight committee assignments. As a result, the difference-in-differences models may capture this underlying proclivity rather than a causal effect. These results suggest that having an oversight role does not fully explain the relationship between public communication and private action. Legislators continue to exhibit attention consistency between agency mentions and behind-the-scenes requests even when controlling for oversight status. This implies that members' public communication signals broader engagement with an agency beyond that attributable solely to formal committee roles. -->
+
+ <!--- ELLIE: I removed the figure because there's no conditional relationship. Also, I think some of the text interpreting the conditional relationship below is old and wrong. Results show the relationship between oversight and newsletters is the same for oversight and non-oversight members. 
+```{r}
+#| fig-cap: "Predicted Number of Total Requests to Federal Agencies by Newsletter Mentions and Oversight Status (Cross-Sectional), 2007-2020"
+#| label: fig-predicted-oversight-1
+#| out-width: 50%
+#| layout-ncol: 1
+
+
+knitr::include_graphics("docs/figs/predictions-oversight-1.png")
+#knitr::include_graphics("docs/figs/predictions-2.png")
+```
+
+@fig-predicted-oversight-1 visualizes the results from our oversight models. The figure shows predictions from Model 3 in @tbl-modelsideooversightREVISED, estimating cross-sectional differences in attention consistency. We find no support for H2 (that the correlation between legislators' behind-the-scenes work with federal agencies and their attention to those agencies in constituent newsletters would be stronger when the legislator serves on a committee with oversight jurisdiction over the agency). In fact, the pattern runs in the opposite direction. The relationship between newsletter attention and requests is driven by non-oversight members, not oversight members, suggesting that public attention and formal oversight operate as distinct channels of engagement. Holding a reporting committee seat is associated with a higher baseline number of requests. Increased newsletter attention is primarily associated with higher levels of contact among non-members, effectively bringing the most attentive non-oversight legislators up to the level of reporting committee members.
+--->
+
+\clearpage
+
+### Does Ideological Disagreement Explain the Relationship Between Public Communication and Private Action?
+
+Next, we turn to our two competing hypotheses about how ideological
+alignment or distance may affect the relationship between public
+communication and private action. To do this in Model 5 of @tbl-modelsideooversightREVISED, we interact our main
+predictor variable (logged newsletter attention) with a measure of ideological *distance* between the legislator and the agency.[^alignment] The interaction term that tests whether ideological distance conditions the relationship between public and private attention is near zero and not significant; thus, we fail to reject the null hypothesis of no conditional relationship and find no support for H3a or H3b. Interestingly, the standalone ideological terms themselves are significant, indicating that legislators more often contact agencies perceived as ideologically closer. But ideology does not condition the relationship between words and deeds, the focus of this study. 
+
+<!--Specifically, Model 5 in @tbl-modelsideooversightREVISED uses a continuous measure
+of ideological distance created by subtracting a member's
+first-dimension DW-NOMINATE score from the perceived ideology score of the
+agency. This distance measure is larger when they are further apart on
+these two scales. -->
+
+[^alignment]: We also test the ideological alignment interaction hypothesis using a dichotomous indicator and find similar null results for the interaction term, while the main attention variable remains significant (see Supplemental Appendix). <!--We also test our hypotheses using an indicator for ideological alignment; this analysis is included in the supplemental materials. The ideological alignment variable equals 1 when the legislator's first-dimension DW-NOMINATE score and the agency's perceived ideology score share the same sign (negative for liberal, positive for conservative) and 0 otherwise.-->
+
+
+<!--- Ellie: I removed this equation because it's basically the same. Also, we didn't include the equation for the oversight model, so no need to do it here. 
+The models are the same as @eq-diff1, except that they now include an additional variable of interest related to ideological distance interacted with the log count of newsletters mentioning an agency, as shown in @eq-ideology. These models, which test how ideological distance shapes attention consistency, no longer include legislator-year fixed effects $$ \gamma_{ij}$$ because distance does not generally vary over time.  [Ellie, this previous sentence isn't true -- in the table we include versions with and without leg-year fixed effects]
+
+
+$$\begin{aligned}
+\log(\mu_{ijt} ) = & \boldsymbol{\beta}_{1} \textbf{log(Newsletter Mentions + 1)}_{ijt} + \\
+& \boldsymbol{\beta}_{2} \textbf{Ideological Distance}_{ijt}  + \\
+& \boldsymbol{\beta}_{3} \textbf{log(Newsletter Mentions + 1)}_{ijt} \times \textbf{Ideological Distance}_{ijt}  + \\  
+& \beta_{4:n} X_{it} + \delta_{jt} + m_{it} + p_{it} + \epsilon_{ijt} 
+\end{aligned}$$ {#eq-ideology}
+---> 
+
+
+<!--- ELLIE (8/7): I think we should drop column 6 from the regression table, and discussion here. We can't include the baseline ideological distance term in the model with the legislator fixed effects. I don't think this model does anything for us. And we don't talk about its results. Devin, when you take your pass, can you remove it from the table? (Don't forget to change the note in the table about Model 6 being diff-in-diff)? 
+DEVIN: I DID NOT DO THIS. JESSIE, CAN YOU DO IT? 
+Jessie: I did go in and do this now.
+---> 
+
+<!--Column 5 of @tbl-modelsideooversightREVISED shows estimates of the correlation between newsletter attention toward an agency and the number of requests a legislator makes to
+that agency, allowing for different relationships when legislators
+are ideologically distant from or proximate to a given agency. All coefficients represent
+the correlation with the log of the average additional requests per year *per
+agency*. -->
+
+
+
+<!--Model 5 (the fifth column of @tbl-modelsideooversightREVISED) shows differences across
+legislators, using the continuous measure of ideological
+distance. The interaction term tests the hypothesis that the relationship between newsletter mentions and ideological distance is near zero and not significant; thus, we fail to reject the null hypothesis of no conditional relationship and find no support for H3b. Interestingly, the standalone ideological terms themselves are significant, indicating that legislators more often contact agencies perceived as ideologically closer. But ideology does not condition the relationship between words and deeds, the focus of this study. -->
+
+
+
+
+
+### Does Ideological Alignment Explain the Relationship Between Public Communication and Private Action?
+
+As a robustness check for our hypothesis about how ideological
+alignment or distance may affect the relationship between public
+communication and private action, we run a model that includes an indicator for ideological alignment (rather than the continuous measure of distance utilized in the paper). The dichotomous alignment variable equals 1 when the legislator's first-dimension DW-NOMINATE score and the agency's perceived ideology score share the same sign (negative for liberal, positive for conservative) and 0 otherwise. In @tbl-modelsalignment we interact our main
+predictor variable, newsletter attention (logged), with this measure of
+ideological alignment. This allows us to further test whether
+legislators have a different relationship between public and private
+action for agencies with which they are ideologically aligned than those with which they are not.
+
+
+```{r}
+#| label: tbl-modelsalignment
+#| tbl-cap: "Newsletter Attention and Requests to Federal Agencies"
+#| out-width: 100%
+#| cache: false
+
+
+load(here::here("models", "modelsideooversightRalign.Rdata"))
+
+modelsummary(modelsideooversightRalign,
+             center_rows = 23:29,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.")) 
+
+
+
+```
+
+\addcontentsline{toc}{subsection}{Attention Consistency with Ideological Alignment}
+
+
+
+\clearpage
+
 \newpage
 
-# Assessing Attention Consistency Controlling for Legislative Effectiveness
+### Is Attention Consistency Conditional on Party
 
-As a robustness check, we estimate models that control for members' legislative effectiveness, as it may correlate with both members' constituent engagement and communication strategy.  We use @VoldenandWiseman2014; @VoldenandWiseman2018's Legislative Effectiveness Scores (LES) as a measure of legislative effectiveness. Some prior work suggests that effective legislators may be those positioned to coordinate across public and private domains, while other studies show that legislators often prioritize either legislative or representational labor, potentially trading off between them [@Ommundsen2025; @CrossonFurnasLapiraBurgat2021]. While these scores show a positive and statistically significant relationship with agency contact, our core finding remains robust to this specification: public attention to agencies is consistently linked to private engagement in all specifications.
+As a robustness check for our main analysis, we run models that include an interaction between Republican party identification and newsletter mentions. As party remains constant for nearly all members, we only include cross-sectional models with fixed effects for agency-year. Our main findings are robust to inclusion of this new interaction. We also find that the interaction itself is positive and significant in models 1 and 2, and only loses significance in model 3, where we have also included an interaction for ideological distance.  Models 1 and 2 suggest that Republicans do less work with federal agencies, but, once we account for this lower baseline, we see Republicans exhibiting stronger attention consistency---a stronger correlation between newsletter mentions of an agency and substantive work with that agency---than Democrats. However, the fact that both of these relationships are weaker when controlling for ideological distance suggests that Republicans with more extreme ideology scores are driving both effects---they are less likely to engage substantively with agencies but also more likely to talk about it in their newsletters when they do. One possible explanation for this would be if these Republicans devoted more resources to communications and less to substantive representation, leading to less substantive work, but also not missing credit-claiming opportunities. 
+
+```{r}
+
+#| label: tbl-models-revised-wparty
+#| tbl-cap: "Newsletter Attention and Requests to Federal Agencies with Interactions for Party ID"
+#| out-width: 25%
+#| cache: false
+
+load(here::here("models", "modelsideooversightRLES_wparty.Rdata"))
+
+modelsummary(
+  modelsideooversightRLES_wparty,
+  notes = "Robust standard errors in parentheses, clustered by legislator.",
+  size = "tiny"
+)
+
+
+```
+
+\addcontentsline{toc}{subsection}{Attention Consistency with Party ID}
+
+
+\newpage
+
+
+## Assessing Attention Consistency Controlling for Legislative Effectiveness
+
+As a robustness check, we estimate models that control for members' legislative effectiveness, as it may correlate with both members' constituent engagement and communication strategy. We use Legislative Effectiveness Scores (LES) [@VoldenandWiseman2014; @VoldenandWiseman2018] as a measure of legislative effectiveness. Some prior work suggests that effective legislators may be those positioned to coordinate across public and private domains, while other studies show that legislators often prioritize either legislative or representational labor, potentially trading off between them [@Ommundsen2025; @CrossonFurnasLapiraBurgat2021]. While these scores show a positive and statistically significant relationship with agency contact, our core finding remains robust to this specification: public attention to agencies is consistently linked to private engagement in all specifications.
 
 \addcontentsline{toc}{subsection}{Attention Consistency Models with Legislative Effectiveness}
 
@@ -173,68 +436,7 @@ modelsummary(modelsideooversightRLES,
 
 \clearpage
 
-# Assessing Attention Consistency with Measure of Ideological Alignment
-
-As a robustness check for our hypothesis about how ideological
-alignment or distance may affect the relationship between public
-communication and private action, we run a model that includes an indicator for ideological alignment (rather than the continuous measure of distance utilized in the paper). The dichotomous alignment variable equals 1 when the legislator’s first-dimension DW-NOMINATE score and the agency’s perceived ideology score share the same sign (negative for liberal, positive for conservative) and 0 otherwise. In @tbl-modelsalignment we interact our main
-predictor variable, newsletter attention (logged), with this measure of
-ideological alignment. This allows us to further test whether
-legislators have a different relationship between public and private
-action for agencies with which they are ideologically aligned than those with which they are not.
-
-
-```{r}
-#| label: tbl-modelsalignment
-#| tbl-cap: "Newsletter Attention and Requests to Federal Agencies"
-#| out-width: 100%
-#| cache: false
-
-
-load(here::here("models", "modelsideooversightRalign.Rdata"))
-
-modelsummary(modelsideooversightRalign,
-             center_rows = 23:29,
-             notes = list("Robust standard errors in parentheses, clustered by legislator.")) 
-
-
-
-```
-
-\addcontentsline{toc}{subsection}{Attention Consistency with Ideological Alignment}
-
-\clearpage
-
-\newpage
-
-# Assessing Attention Consistency with Party ID
-
-As a robustness check for our main analysis we run models that include an interaction between Republican party identification and newsletter mentions. As party remains constant for most members, we only include cross-sectional models with fixed effects for agency-year. Our main findings are robust to inclusion of this new interaction. We also find that the interaction itself is positive and significant in models 1 and 2, and only loses significance in model 3, where we have also included an interaction for ideological distance.
-
-```{r}
-
-#| label: tbl-models-revised-wparty
-#| tbl-cap: "Newsletter Attention and Requests to Federal Agencies with Interactions for Party ID"
-#| out-width: 25%
-#| cache: false
-
-load(here::here("models", "modelsideooversightRLES_wparty.Rdata"))
-
-modelsummary(
-  modelsideooversightRLES_wparty,
-  notes = "Robust standard errors in parentheses, clustered by legislator.",
-  size = "tiny"
-)
-
-
-```
-
-\addcontentsline{toc}{subsection}{Attention Consistency with Party ID}
-
-
-\newpage
-
-# Assessing Attention Consistency with Unlogged Measure
+## Assessing Attention Consistency with Unlogged Measure
 
 As a robustness check for our main finding of attention consistency, we re-estimate the model using an unlogged measure of agency attention. In this specification, the coefficients capture the estimated change in the raw count of requests a legislator makes to an agency. The results mirror the logged version: legislators who devote more newsletter attention to a given agency also submit more requests to that agency, consistent with a pattern of stable priorities across both public and private communication channels. Some of the difference-in-differences estimates fall in magnitude and significance under this alternative specification, including one that no longer reaches conventional significance levels, but the overall pattern remains consistent with our main finding.
 
@@ -261,11 +463,13 @@ modelsummary(modelsideooversightRunlog,
 
 \clearpage
 
-# Consistency in Attention Distribution {#percentage}
+## Consistency in Attention Distribution {#percentage}
 
-To ensure our findings are not driven solely by variation in legislators’ overall capacity to write newsletters or make agency requests, we analyze attention consistency by examining the distribution of legislators' attention across agencies. Specifically, we measure attention distribution as the percentage of a legislator’s newsletters and agency correspondence devoted to a given agency. This approach minimizes the influence of overall activity levels and allows us to assess whether legislators communicate selectively, even after accounting for differences in total output.
+To ensure our findings are not driven solely by variation in legislators' overall capacity to write newsletters or make agency requests, we analyze attention consistency by examining the distribution of legislators' attention across agencies. Specifically, we measure attention distribution as the percentage of a legislator's newsletters and agency correspondence devoted to a given agency. This approach minimizes the influence of overall activity levels and allows us to assess whether legislators communicate selectively, even after accounting for differences in total output.
 
 Our analysis of attention distribution omits many of the predictors used in the above models examining the frequency of attention, as there is no reason to believe that these variables would affect members' distribution of attention the same way they do for the total volume of attention directed toward specific agencies. In other words, many variables that predict the volume of requests to agencies are not conceptually linked to members' prioritization of their substantive policy interests. For example, being a committee chair may impact one's overall ability to work with agencies they care about, but getting on a committee with jurisdiction over a specific agency or policy domain is ultimately a function of their underlying policy interests, not their status as a chair. Likewise, experience in the office predictably affects the extensive margin but not the intensive margin. 
+
+Because percentage-based measures treat attention as a fixed budget and introduce interdependence across agencies, we also explicitly model legislators' *distributions* of attention across agencies using Dirichlet regression as a robustness check. Both analyses of the relative *distribution* of attention across agencies show similar results to the main analysis using *counts*.
 
 Columns 1 and 2 of @tbl-modelsideooversightREVISEDperc present cross-section and difference-in-differences models using percentage-based measures of the distribution of members' attention to assess whether legislators consistently distribute their attention across the same agencies in both public and private communication. We find in both models that there is a positive and significant association between a member's distribution of public-facing attention to agencies and their private contacts with those same agencies.
 
@@ -286,18 +490,18 @@ Next, we ask whether attention consistency in the distribution of members' publi
 
 Finally, we again test whether attention consistency is conditional on ideological distance from each federal agency, now focusing on legislators' distribution of attention. Columns 5 and 6 of @tbl-modelsideooversightREVISEDperc report models using percentage measures of attention. We find that the share of newsletters devoted to an agency strongly predicts the share of private requests directed there, consistent with the baseline expectation of attention consistency across domains.
 
-We find that greater ideological distance is associated with fewer requests, suggesting that legislators strategically avoid directing attention to agencies farther from their ideological positions. The interaction terms, however, offer a more nuanced picture. The coefficient on the interaction with ideological distance is indistinguishable from zero, suggesting that ideological proximity matters on its own rather than by conditioning the effect of public attention. Taken together, these results suggest that legislator engagement with agencies is shaped not only by how they distribute their attention publicly but also by whether the agencies are perceived as liberal or conservative. <!--conservativeThis points to a pattern of consistent yet strategically allocated distribution of attention.--> 
+We find that greater ideological distance is associated with fewer requests, suggesting that legislators strategically avoid directing attention to agencies farther from their ideological positions. The interaction terms, however, offer a more nuanced picture. The coefficient on the interaction with ideological distance is indistinguishable from zero, suggesting that ideological proximity matters on its own rather than by conditioning the effect of public attention. Taken together, these results suggest that legislator engagement with agencies is shaped not only by how they distribute their attention publicly but also by whether the agencies are perceived as liberal or conservative. <!-- This points to a pattern of consistent yet strategically allocated distribution of attention.--> 
 <!-- DEVIN: "strategic" seems a jump? What does this mean?--> 
 
-<!-- Importantly, these results help address the concern that our previous findings might simply reflect differences in legislators’ overall capacity to engage. By measuring the proportion of attention to each agency and controlling for Legislative Effectiveness Scores (LES), we show that attention consistency persists even when accounting for productivity, reinforcing the interpretation that selective engagement reflects meaningful communication choices rather than just capacity. -->
+<!-- Importantly, these results help address the concern that our previous findings might simply reflect differences in legislators' overall capacity to engage. By measuring the proportion of attention to each agency and controlling for Legislative Effectiveness Scores (LES), we show that attention consistency persists even when accounting for productivity, reinforcing the interpretation that selective engagement reflects meaningful communication choices rather than just capacity. -->
 
 \addcontentsline{toc}{subsection}{Newsletter Attention and Agency Requests with Interactions for Oversight and Ideological Distance}
 
-The takeaway from @tbl-modelsideooversightREVISEDperc is that there is a relationship between the percentage of a legislator’s newsletters and agency correspondence devoted to a given agency - consistency in attention distribution. These percentages are calculated from a fixed total amount of attention and therefore represent components of a single distribution of attention rather than independent outcomes.
+The takeaway from @tbl-modelsideooversightREVISEDperc is that there is a relationship between the percentage of a legislator's newsletters and agency correspondence devoted to a given agency - consistency in attention distribution. These percentages are calculated from a fixed total amount of attention and therefore represent components of a single distribution of attention rather than independent outcomes.
 
 This structure violates the independence assumption underlying the modeling approach used in @tbl-modelsideooversightREVISEDperc. When attention is measured as a proportion, an increase in the share devoted to one agency necessarily implies a reduction in the share available to other agencies. As a result, agency-level observations are technically interdependent.
 
-As a robustness check, we apply a more rigorous modeling approach that explicitly accounts for this interdependence. Specifically, we estimate a Dirichlet regression, which treats attention to each agency as a component of a single distributional outcome rather than as independent observations, using the `DirichletReg` package in R. This approach models how a legislator allocates a fixed attention budget across agencies and allows changes in attention to one agency to be evaluated in relation to the distribution of attention across all agencies.
+As a further robustness check, we apply a more rigorous modeling approach that explicitly accounts for this interdependence. Specifically, we estimate a Dirichlet regression, which treats attention to each agency as a component of a single distributional outcome rather than as independent observations, using the `DirichletReg` package in R. This approach models how a legislator allocates a fixed attention budget across agencies and allows changes in attention to one agency to be evaluated in relation to the distribution of attention across all agencies.
 
 The Dirichlet model estimates attention as a joint distribution across agencies and is substantially more computationally demanding than the baseline specifications. As a result, it is not well-suited to estimating the full set of interaction terms used elsewhere in the paper. We therefore use this approach as a robustness check to evaluate bivariate relationships between the proportion of newsletter attention devoted to a given agency and the distribution of agency correspondence across agencies. 
 
@@ -323,13 +527,11 @@ $$
 
 As with our other models, the Dirichlet model includes indicators for each year to capture uneven record-keeping and reporting by agencies across years. With a separate coefficient estimated for each agency-year pair, the Dirichlet model controls for year-level shocks, similar to how our main specifications included agency-year fixed effects. 
 
-@fig-md_base_paper-1 shows the association between newsletter attention to a particular agency and the distribution of requests to that same agency. In this coefficient plot, most agencies show positive relationships in the expected direction (i.e., attention consistency), with varying coefficient sizes, while some are imprecisely estimated, suggesting heterogeneity that warrants further investigation beyond the scope of this paper.
-
-
+@fig-md_base_paper-1 shows the association between newsletter attention to a particular agency and the distribution of requests to that same agency. In this coefficient plot, most agencies show positive relationships in the expected direction (i.e., attention consistency), with varying coefficient sizes. Some are imprecisely estimated, suggesting heterogeneity that warrants further investigation beyond the scope of this paper. Even though there are statistically significant relationships across agencies, the largest coefficients are between the same agency (See USDA, HUD, and DOT in @fig-md_base_tile-1).
 
 ```{r}
 #| label: fig-md_base_paper-1
-#| fig-cap: "Dirichlet Regression Agency Newsletter Coefficients for the Corresponding Agancy Only"
+#| fig-cap: "Dirichlet Regression Agency Newsletter Coefficients for the Corresponding Agency Only"
 #| layout-ncol: 1
 #| out-width: 100%
 
@@ -343,7 +545,7 @@ knitr::include_graphics(here::here("docs", "figs", "md_base_paper-1.png"))
 
 \clearpage
 
-@fig-md_base_tile-1 plots the Dirichlet coefficients by component agency, restricted to cabinet departments and the EPA (due to computational limits).
+@fig-md_base_tile-1 plots the Dirichlet coefficients by component agency, restricted to cabinet departments and the EPA (due to computational limits). 
 
 ```{r}
 #| label: fig-md_base_tile-1
@@ -357,7 +559,7 @@ knitr::include_graphics(here::here("docs", "figs", "md_base_tile-1.png"))
 
 \clearpage
 
-@fig-md_base_tile-2 expands on the previous plot by including the Dirichlet regression coefficients by component agency, with all years and agencies included.
+@fig-md_base_tile-2 shows the Dirichlet regression coefficients by year for each agency. Most year effects are small and statistically insignificant. The most notable exception is DHS in 2018, which shows a substantially larger share of correspondence than other years. Several agencies also show negative year effects in later years, particularly DOL and USPS.
 
 ```{r}
 #| label: fig-md_base_tile-2
@@ -366,36 +568,11 @@ knitr::include_graphics(here::here("docs", "figs", "md_base_tile-1.png"))
 #| out-width: 100%
 
 
-knitr::include_graphics(here::here("docs", "figs", "md_base_tile-2-1.png"))
+knitr::include_graphics(here::here("docs", "figs", "md_base_tile_years.png"))
 ```
-
-
-
-
-<!--# Assessing Attention Consistency In Agency Targeting
-
-\addcontentsline{toc}{subsection}{Attention Distribution with Legislative Effectiveness}
-
-```{r}
-
-
-#| label: tbl-models1percles
-#| tbl-cap: "Newsletter Attention and Requests to Federal Agencies"
-#| out-width: 100%
-
-
-load(here::here("models", "modelsideooversight_percLES.Rdata"))
-
-modelsummary(modelsideooversightRpercLES,
-             center_rows = 23:29,
-             notes = list("Robust standard errors in parentheses, clustered by legislator.")) 
-
-#beta <- beta |> dplyr::rename(inbox_count = `log(inbox_count + 1)`)
-
-
-```
-
-
 
 \clearpage
+
+
+
 
