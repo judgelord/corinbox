@@ -1,0 +1,5877 @@
+---
+title: "Replication Code and Robustness Checks"
+subtitle: "Inbox Mentions + Total Requests - Negative Binomial Count Models"
+format:
+    html: 
+      toc: true
+      code-fold: true
+editor_options: 
+  chunk_output_type: console
+---
+
+
+```{r global.options, include=FALSE}
+testing = F
+
+library(modelsummary)
+# DUE TO BREAKING CHANGES, THIS CODE REQUIRES AN PRIOR VERSION OF MARGINALEFFECTS
+if(packageVersion("marginaleffects") != "0.25.1"){
+remove.packages("marginaleffects")
+packageurl <- "http://cran.r-project.org/src/contrib/Archive/marginaleffects/marginaleffects_0.25.1.tar.gz"
+install.packages(packageurl, repos=NULL, type="source")
+}
+
+library(marginaleffects)
+library(fixest)
+library(tidyverse)
+library(magrittr)
+library(knitr)
+library(kableExtra)
+library(here)
+library(ggrepel)
+
+knitr::opts_chunk$set(echo = T, # code is folded 
+                      cache = F, # CACHE 
+                      fig.width = 5.5, 
+                      fig.height = 3.5,
+                      split = T,
+                      fig.align = 'center', 
+                      fig.path='figs/',
+                      fig.retina = 6,
+                      warning = F, 
+                      message = F)
+
+# inline numbers round to 2, comma at thousands
+inline <- function(x) {
+  if (is.na(as.numeric(x))) {
+    return (x)
+    } else
+        return (as.numeric(x) |> 
+                 round(2) |>
+                 format(big.mark=",") 
+        )
+}
+
+knitr::knit_hooks$set(inline = inline)
+
+# plot defaults 
+library(ggplot2); theme_set(
+      theme_minimal() + 
+        theme(
+          # FOR AJPS
+          #panel.grid = element_blank(),
+          legend.position = "bottom",
+          # END FOR AJPS 
+          #panel.grid.major.x = element_blank(),
+                    panel.border  = element_blank())
+                            )
+  options(
+    ggplot2.continuous.color = "cividis",
+    ggplot2.continuous.fill = "cividis"
+  )
+  scale_color_discrete <- function(...)
+    scale_color_viridis_d(..., direction = -1)
+  scale_fill_discrete <- function(...)
+    scale_fill_viridis_d(..., direction = -1)
+  
+# html table formatting
+kablebox <- . %>%  
+  head(100) %>%
+  knitr::kable() %>% 
+  kable_styling() %>% 
+  scroll_box(height = "200px")
+
+kablebox_long <- . %>% 
+  head(100) %>% 
+  knitr::kable() %>% 
+  kable_styling() %>% 
+  scroll_box(height = "500px")
+```
+
+
+```{r cm}
+# FORMATTING STUFF 
+
+# directory to store model objects 
+if (!dir.exists(here::here("models"))) {dir.create(here::here("models"))}
+
+
+# Coef Map
+cm = c(
+ "inbox_count" = "Newsletter Count",
+  "log(inbox_count + 1)" = "log(Newsletters + 1)",
+ "inbox_percent" = "Newsletter Percent",
+   #"lesclassic" = "LES (classic)",
+  "alignmentTRUE" = "Aligned with Agency",
+    "distance" = "Ideological Distance",
+  # count
+  "inbox_count:alignmentTRUE" = "Newsletters*Aligned",
+  # percent
+    "inbox_percent:alignmentTRUE" = "Newsletter Percent*Aligned",
+    # count
+  "log(inbox_count + 1):alignmentTRUE" = "log(Newsletters + 1)*Aligned",
+    # count
+"inbox_count:distance" = "Newsletters*Distance",
+  "log(inbox_count + 1):distance" = "log(Newsletters + 1)*Distance",
+  # percent
+"inbox_percent:distance" = "Newsletter Percent*Distance",
+
+# WITH OVERSIGHT 
+# count
+"oversight:log(inbox_count + 1)" = "Oversight*log(Newsletters + 1)",
+ "inbox_percent:oversight" = "Oversight*Newsletter Percent",
+  "oversight:inbox_count:alignmentTRUE" = "Oversight*Newsletters*Aligned",
+  # percent
+    "oversight:inbox_percent:alignmentTRUE" = "Oversight*Newsletter Percent*Aligned",
+    # count
+  "oversight:log(inbox_count + 1):alignmentTRUE" = "Oversight*log(Newsletters + 1)*Aligned",
+    # count
+"oversight:inbox_count:distance" = "Oversight*Newsletters*Distance",
+  "oversight:log(inbox_count + 1):distance" = "Oversight*log(Newsletters + 1)*Distance",
+"oversight:inbox_count" = "Oversight*Newsletter count",
+"log(inbox_count + 1):oversight" = "Oversight*log(Newsletters + 1)",
+  # percent
+"oversight:inbox_percent:distance" = "Oversight*Newsletter Percent*Distance",
+"oversight:inbox_percent" = "Oversight*Newsletter Percent",
+
+#WITH PARTY (Republican)
+
+"Republican:log(inbox_count + 1)" = "Republican*log(Newsletters + 1)",
+"Republican:inbox_count" = "Republican*Newsletters",
+"Republican:inbox_percent" = "Republican*Newsletter Percent",
+
+
+
+ 
+  "oversight" = "Oversight Member",
+  "lesclassic" = "LES (classic)",
+  "first_two" = "Freshman",
+  "chamberSenate" = "Senate",
+  "Republican" = "Republican",
+
+# other 
+"chair" = "Committee Chair",
+       "ranking_minority" = "Ranking Member",
+       "prestigeR2" = "Prestige Committee (R2)",
+       "prestigeOLD" = "Prestige Committee (Old)",
+       "prestige" = "Prestige Committee",
+              "new_member" = "New Member", 
+       "new_senator" = " New Senator in Delegation",
+       "new_one" = " New Member in Delegation",
+       "new_proportion" = " New Proportion in Delegation",
+       "new_member:same_party" = " New Member x Same Party", 
+       "first" = "First Year",
+       "second" = "Second Year",
+       "third" = "Third Year",
+       "fourth" = "Fourth Year",
+       "fifth" = "Fifth Year",
+       "sixth" = "Sixth Year",
+               "same_party:second_year" = "Second Year x Same Party",
+       "same_party:third_year" = "Third Year x Same Party",
+       "same_party:fourth_year" = "Fourth Year x Same Party",
+       "same_party:fifth_year" = "Fifth Year x Same Party",
+       "same_party:sixth_year" = "Sixth Year x Same Party",
+        "second_year" = "Second Year",
+       "third_year" = "Third Year",
+        "fourth_year" = "Fourth Year",
+        "fifth_year" = "Fifth Year",
+        "sixth_year" = "Sixth Year",
+       "same_party" = "Same Party",
+       "majority" = "Majority",
+       "presidents_party" = "President's Party",
+       "Legislator" = "Legislator", 
+       "Agency" = "Agency",
+       "Num.Obs." = "Observations"
+       )
+
+# FORMATTING FOR AJPS 
+if(F){
+cmAJPS <- cm |> str_to_sentence()
+names(cmAJPS) <- names(cm)
+cm <- cmAJPS
+}
+# END FORMATTING FOR AJPS 
+
+# set fixed effects mapping 
+setFixest_dict(cm)
+
+format_n <- function(x) format(round(x, 3), big.mark=",") # this works
+f <- function(x) stringr::str_replace(x, "[A-z]", "✓") #FIXME not sure why this is not working
+
+
+gm <- list(
+  list("raw" = "nobs", "clean" = "Observations", "fmt" = format_n),
+  list("raw" = "family", "clean" = "Family", "fmt" = format_n),
+  list("raw" = "r.squared", "clean" = "R²", "fmt" = format_n),
+  list("raw" = "R2 Adj.", "clean" = "R2 Adj.", "fmt" = format_n),
+    list("raw" = "psuedo_r2.", "clean" = "Psuedo R2", "fmt" = format_n),
+    list("raw" = "FE: Year_x_Agency", "clean" = "Year x agency fixed effects", "fmt" = f),
+      list("raw" = "FE: Legislator_x_Agency", "clean" = "Legislator x agency fixed effects", "fmt" = f),
+  list("raw" = "FE: icpsr_agency", "clean" = "Legislator-agency fixed effects", "fmt" = f),
+       list("raw" = "FE: District", "clean" = "District fixed effects", "fmt" = f),
+       list("raw" = "FE: Year", "clean" = "Year fixed effects", "fmt" = f),
+       list("raw" = "FE: Legislator.*x.*Agency", "clean" = "Legislator x agency fixed effects", "fmt" = f),
+        list("raw" = "FE: Year.*x.*Agency", "clean" = "Year x agency fixed effects", "fmt" = f),
+       list("raw" = "FE: Legislator", "clean" = "Legislator fixed effects", "fmt" = f)
+  )
+
+
+
+# Regression table formatting for AJPS 
+modelsummary_AJPS <- function(models, notes = "", center_rows = 1, ...){
+  modelsummary::modelsummary(models,  
+             # Custom sig stars for AJPS 
+             stars = c('†' = .1, '*' = .05, '**' = .01), 
+             # Align coefficients by decimal for AJPS 
+             #align = paste0("l", paste0(rep("d", length(models)), collapse = "")), 
+             #align = NULL
+             add_rows = rows,               
+             coef_map = cm, 
+             gof_map = gm, 
+             output = "tinytable",
+             notes = notes) |>
+    # bold header, hline bottom, aligned center
+    tinytable::style_tt(i = 0:1, bold = T, line = "b",  align = "c") |>
+    # stats aligned center 
+    tinytable::style_tt(i = center_rows, align = "c") |> 
+    # row labels left
+    tinytable::style_tt(j = 1, align = "l")
+} 
+
+modelsummary <- modelsummary_AJPS
+
+save(modelsummary, cm, gm, 
+     file = here::here("data", "modelsummary.Rdata"))
+
+```
+
+
+
+# Data, 2007-2020
+
+Note: the inbox data currently do not have the correct ICPSR numbers for people who switched parties, so these people are dropped from the analysis. I can back out their correct icpsrs by joining their names and then joining back in on year and name, but I have not done this yet. 
+
+
+```{r}
+load(here::here("data", "inbox_corr_main.rda"))
+d <- inbox_corr_main  |> mutate(
+agency = main_agency_acronym
+)
+
+d %<>% 
+filter(year > 2006, year <2021) %>% 
+drop_na(corr_count) %>% 
+drop_na(inbox_count)
+
+load(here::here("data", "member_data.Rdata"))
+# PROBLEM 
+distinct(member_data, chamber, oversight) |> kablebox()
+
+```
+
+
+```{r means}
+
+
+#save(###, file = here::here("data", "means.Rdata"))
+```
+
+
+```{r drop-chamber-switchers}
+# make icpsr year variable 
+d %<>% mutate( icpsr_year = paste(icpsr, year, sep='_') )
+
+## chamber switchers  in original data (party switchers are not an issue because they net new ICPSR ids)
+chamber_switchers  <- d |> 
+  distinct(icpsr_year, agency, chamber) |>
+  add_count(icpsr_year, agency,  #party, 
+            name = "n") |>
+  filter(n > 1) |> 
+  distinct(icpsr_year, chamber) |> 
+  arrange(icpsr_year)
+
+# DROP CHAMBER SWITCHERS
+d %<>% filter(!icpsr_year %in% chamber_switchers$icpsr_year)
+
+############################
+# add covariates for models #
+############################
+
+# congress year converters 
+congress_years<- function(congress){
+  years<- c(congress*2 + 1787, congress*2 + 1788 )
+  return(years)
+}
+
+year_congress<- function(year){
+  return(floor((year - 1787)/2))
+}
+
+# make congress to merge with member data 
+d$congress<- year_congress(d$year)
+
+# inspect duplicates 
+d <- d |> 
+  ungroup() |>
+  distinct() |>
+  add_count(icpsr, year, agency,  #party, 
+            name = "n") 
+
+if(testing){
+d |>filter(n > 1) |> distinct(icpsr, year) 
+} 
+
+# LEFT join in member data 
+d <- d |>  
+  ungroup() |> 
+  left_join(member_data, 
+            by = c('congress', 'icpsr', "chamber") ) 
+
+
+## count or repeated values (chamber and party switchers)
+# note that in the full data, we use the dates of letters to attribute them to the proper party or chamber at the time
+# but in yearly counts, we lose this level of detail, leading to undercounts for switchers
+
+# # inspect for duplicates 
+if(testing){
+d <- d |> 
+  ungroup() |>
+  distinct() |>
+  add_count(icpsr, year, agency,  #party, 
+            name = "n") 
+  
+d |>filter(n > 1) |> distinct(icpsr, year) 
+}
+
+
+```
+
+
+```{r data-transformations}
+# This chunk takes the minimal count data and creates legislator-level and district-level yearly count and ratio data
+# These are then used to estimate the models
+# the key DVs are
+# - corr_count = counts per year (member level and district level)
+# - ratio = ratio of policy work to constituency service
+
+
+####################
+# TRANSFORMATIONS #  
+###################
+
+# tenure in office for experience tests 
+d <- d |> 
+  group_by(icpsr) |>
+  mutate(
+    tenure = year - first_year,
+    first = ifelse(tenure==0, 1, 0),
+    second = ifelse(tenure==1, 1, 0),
+    third = ifelse(tenure==2, 1, 0),
+    fourth = ifelse(tenure==3, 1, 0),
+    fifth = ifelse(tenure==4, 1, 0),
+    sixth = ifelse(tenure==5, 1, 0),
+    max_year = max(tenure),
+    first_two = ifelse(tenure < 3, 1,0)
+  ) 
+
+# two-way fixed effects 
+d <- d |> 
+  ungroup() |> 
+  mutate(
+    icpsr_agency = paste(agency, icpsr, sep='_'),
+    agency_year = paste(agency, year, sep='_')
+  )
+
+# indicator for whether they survived their first election 
+d <- d |> 
+  mutate(survive = ifelse(
+    chamber =='House' & max_year>1 | chamber=='Senate' & max_year>5,
+    1, 0)
+  )
+
+# indicator for oversight committee 
+d <- d |> 
+  mutate(
+    oversight_agencies = oversight |> str_replace_all(";","|"),
+    oversight = str_detect(agency, oversight_agencies) |> as.numeric()
+  )
+
+# d$oversight
+
+#### PER DISTRICT COUNTS ######################
+d %<>% mutate(decade = case_when(
+  year < 2011 ~ '0', 
+  year > 2010 ~ '1'))
+
+
+d %<>% mutate(state_dist = case_when(
+  chamber=='Senate'~ paste(state,district_code,  sep='_' ),
+  chamber =='House'~ paste(paste(state, district_code, sep='_'), decade, sep='_')
+))
+
+## PER DISTRICT 
+per_district <- d |>
+  group_by(year, state_dist, icpsr, chamber, 
+           tenure, first, second, third, fourth, fifth, sixth,
+           state) |>
+  summarise(corr_count = sum(corr_count),
+corr_total = sum(corr_total), 
+            inbox_count = sum(inbox_count),
+            inbox_total = sum(inbox_total)) |>
+  distinct()
+
+# FIXME this can be simplified, in the models they really should be the same 
+per_district %<>% 
+  mutate(new_member = first,
+         second_year = second,
+         third_year = third,
+         fourth_year = fourth,
+         fifth_year = fifth,
+         sixth_year = sixth
+  )
+```
+
+
+
+
+# Defining Prestige Committees
+
+ To measure committee prestige, we use a revealed preference
+    approach--what do members think is most valuable--using party
+    rules/norms that limit members to serving on only one of a small
+    number of desirable committees. For House members, the "exclusive"
+    committees are: Appropriations, Energy & Commerce, Financial
+    Services, Rules, and Ways & Means (CRS 2022). For Senators, the
+    exclusive (also called "Super A") Committees are: Appropriations,
+    Armed Services, Finance, and Foreign Relations (CRS 2024).
+
+```{r prestige}
+# THE BETTER DEFINITION WE USE IN THE FINAL PAPER 
+prestige_house <- c(
+  "APPROPRIATIONS", #
+  # "ARMED SERVICES", #
+  #"BUDGET", # 
+  "COMMERCE", #
+  "ENERGY", #
+  "FINANCIAL SERVICES", # 
+  "BANKING", # 
+  #"FOREIGN"
+    #"INTERNATIONAL RELATIONS", # 
+  # "JUDICIARY", # 
+    "FINANCIAL SERVICES", # 
+    "RULES", #
+  "WAYS"
+  ) %>% paste(collapse  = "|")# 
+
+prestige_senate <- c(
+   #"AGRICULTURE", 
+   "APPROPRIATIONS", #
+  "ARMED SERVICES", #
+  #  "BANKING", # 
+  #"BUDGET", # 
+  #"COMMERCE", #
+  #"ENERGY", #
+  #  "NATURAL RESOURCES", # 
+  #  "ENVIRONMENT", # 
+   "FINANCE", #
+  "FOREIGN RELATIONS") %>% paste(collapse  = "|")
+  #"HOMELAND SECURITY", #
+  #"JUDICIARY", # 
+  # "INTELLIGENCE",
+  #"RULES") #
+
+prestige_house |> str_split("\\|") |> kable(col.names = "House `Exclusive` Prestige Committees (CRS 2022, pg 3)")
+prestige_senate |> str_split("\\|") |> kable(col.names = "Senate `Super A` Prestige Committees  (CRS 2022, pg 3)")
+
+member_data %<>% ungroup() %>% 
+  mutate(prestige = ifelse(
+    (chamber == "House" & str_detect(committees, prestige_house) ) | (chamber == "Senate" & str_detect(committees, prestige_senate)), 1, 0)
+                    )
+
+# INSPECT 
+member_data |> drop_na(prestige) |> count(prestige) |> kable()
+
+# Join prestige coding into main data 
+d %<>% left_join(member_data %>% distinct(icpsr, congress, prestige, nominate_dim1, nominate_dim2))
+
+per_district %<>% left_join(member_data %>% distinct(icpsr, congress, prestige))
+```
+
+# Descriptives
+
+```{r}
+# check N
+d %>% tally(corr_count, name = "Member-Level Observations") |> kable()
+# dcounts_ratio %>% tally(perCon) |> kable()
+# dcounts_ratio %>% tally(perPol) |> kable()
+per_district %>% ungroup %>%  tally(corr_count, name = "District-Level Observations") |> kable()
+```
+
+## corr_counts 
+
+```{r}
+# check n per year 
+d%>% filter(year > 2006) %>%  group_by(year) %>% tally(corr_count) |> kablebox_long()
+
+# average per member
+d%>% left_join(member_data %>% distinct(bioname, icpsr)) %>%
+  group_by(bioname, year) %>% 
+  summarise(corr_count = sum(corr_count)) %>% 
+  group_by(bioname) %>% 
+  summarise(average_per_year = mean(corr_count), average_per_year) |> 
+  arrange(-average_per_year) |> 
+  kablebox()
+
+# average per member per agency 
+d%>% left_join(member_data %>% select(bioname, icpsr)) %>%
+  group_by(bioname) %>% 
+  summarise(average_per_year_per_agency = mean(corr_count)) |> arrange(-average_per_year_per_agency) |> 
+  kablebox()
+
+
+# per member per agency 
+d%>% left_join(member_data %>% distinct(bioname, icpsr)) %>%
+  group_by(bioname, agency) %>% 
+  summarise(per_year_per_agency = mean(corr_count)) |> 
+  arrange(-per_year_per_agency) |> 
+  kablebox()
+
+
+
+# mean 
+corr_count_mean1 <- d$corr_count |> mean()
+corr_count_mean1
+corr_count_mean_total <- d|> 
+  group_by(icpsr, year) |> 
+  transmute(corr_countTotal = sum(corr_count))
+corr_count_mean_total <- mean(corr_count_mean_total$corr_countTotal) |> round()
+
+n_agency <- unique(d$agency) |> length()
+n_legislators <- unique(d$bioname) |> length()
+n_legislators_years <- distinct(d, bioname, year) |> nrow()
+n_legislators_congress <- distinct(d, bioname, congress) |> nrow()
+
+
+save(corr_count_mean1, corr_count_mean_total,
+     n_legislators,
+     n_legislators_years,
+     n_legislators_congress,
+     n_agency,
+     file = here::here("data", "means.Rdata"))
+
+# Better variable names for tables
+d%<>% 
+  mutate(Legislator = icpsr,
+         Legislator_x_Agency = icpsr_agency,
+         Year_x_Agency = agency_year)
+
+# total per agency
+d%>% group_by(agency) %>% summarise(n = corr_count %>% sum()) %>% arrange(-n) %>% kablebox()
+
+# total per legislator-agency pair 
+d%>% group_by(Legislator_x_Agency) %>% summarise(n = corr_count %>% sum()) %>% arrange(-n) %>% kablebox()
+```
+
+## inbox 
+
+TODO 
+
+## Correlations 
+
+### member-agency-year correlation 
+
+```{r}
+#| label: cor-member-agency-year
+
+cor.test(d$inbox_count, d$corr_count)
+cor.test(log(d$inbox_count + 1), log(d$corr_count + 1))
+
+d %<>% 
+  mutate(inbox_decile = ntile(inbox_count, 10),
+         corr_decile = ntile(corr_count, 10)) 
+
+d %>% 
+  select(inbox_count, inbox_decile, corr_count, corr_decile) %>% 
+  kablebox()
+
+d %>% 
+  count(corr_decile, inbox_decile) %>% 
+  ggplot() + 
+  aes(x = corr_decile, 
+      y = inbox_decile,
+      fill = n) + 
+  geom_tile(color = "white",
+            lwd = 1.5,
+            linetype = 1) +
+  coord_fixed() + 
+  scale_fill_viridis_c() +
+  scale_y_continuous( breaks = seq.int(1,10,1)  ) + 
+    scale_x_continuous( breaks = seq.int(1,10,1) ) + 
+  theme_minimal() + 
+  theme(panel.grid = element_blank())
+```
+
+### oversight (reporting) committee 
+
+```{r}
+
+cor.test(d$inbox_count, d$oversight)
+cor.test(log(d$inbox_count + 1), d$oversight)
+cor.test(d$corr_count, d$oversight)
+cor.test(log(d$corr_count + 1), d$oversight)
+```
+
+
+### member-year level correlation 
+
+```{r}
+#| label: cor-member-year
+
+d1 <- group_by(d, icpsr, year) %>% 
+  summarise(
+    inbox_count = sum(inbox_count),
+            
+    corr_count = sum(corr_count)) %>% 
+  ungroup()
+
+cor.test(d1$inbox_count, d1$corr_count)
+cor.test(log(d1$inbox_count + 1), log(d1$corr_count + 1))
+
+d1 %<>% 
+  mutate(inbox_decile = ntile(inbox_count, 10),
+         corr_decile = ntile(corr_count, 10)) 
+
+d1 %>% 
+  select(inbox_count, inbox_decile, corr_count, corr_decile) %>% 
+  kablebox()
+
+d1 %>% 
+  count(corr_decile, inbox_decile) %>% 
+  ggplot() + 
+  aes(x = corr_decile, 
+      y = inbox_decile,
+      fill = n) + 
+  geom_tile(color = "white",
+            lwd = 1.5,
+            linetype = 1) +
+  coord_fixed() + 
+  scale_fill_viridis_c() +
+  scale_y_continuous( breaks = seq.int(1,10,1)  ) + 
+    scale_x_continuous( breaks = seq.int(1,10,1) ) + 
+  theme_minimal() + 
+  theme(panel.grid = element_blank())
+```
+
+### LES
+
+```{r les-data}
+load(here::here("data", "les.rda"))
+
+# ## LEP 
+# lep <- lep |> mutate(icpsr = as.double(icpsr)) 
+# 
+# lep_mean <- lep |> group_by(icpsr) %>% summarise(les = mean(les, na.rm = T) |> ntile(n = 10)) 
+
+d1 %<>% left_join(les |> distinct(icpsr, congress, lesclassic))
+d %<>% left_join(les |> distinct(icpsr, congress, lesclassic))
+
+
+d1 %<>% 
+  mutate(les_decile = ntile(lesclassic, 10)) 
+```
+
+
+```{r}
+#| label: cor-member-year-les
+
+d1 %<>% 
+  mutate(les_decile = ntile(lesclassic, 10)) 
+
+d1 %>% 
+  count(les_decile, inbox_decile) %>% 
+  ggplot() + 
+  aes(x = les_decile, 
+      y = inbox_decile,
+      fill = n) + 
+  geom_tile(color = "white",
+            lwd = 1.5,
+            linetype = 1) +
+  coord_fixed() + 
+  scale_fill_viridis_c() +
+  scale_y_continuous( breaks = seq.int(1,10,1)  ) + 
+    scale_x_continuous( breaks = seq.int(1,10,1) ) + 
+  theme_minimal() + 
+  theme(panel.grid = element_blank())
+
+d1 %>% 
+  count(les_decile, corr_decile) %>% 
+  ggplot() + 
+  aes(x = les_decile, 
+      y = corr_decile,
+      fill = n) + 
+  geom_tile(color = "white",
+            lwd = 1.5,
+            linetype = 1) +
+  coord_fixed() + 
+  scale_fill_viridis_c() +
+  scale_y_continuous( breaks = seq.int(1,10,1)  ) + 
+    scale_x_continuous( breaks = seq.int(1,10,1) ) + 
+  theme_minimal() + 
+  theme(panel.grid = element_blank())
+
+
+```
+
+### LES member-year level correlation
+
+```{r les-correlation}
+cor.test(d1$inbox_count, d1$lesclassic)
+cor.test(log(d1$inbox_count + 1), d1$lesclassic)
+cor.test(d1$corr_count, d1$lesclassic)
+cor.test(log(d1$corr_count + 1), d1$lesclassic)
+
+
+```
+
+
+
+# Models
+
+Clustering standard errors at the legislator level:
+
+["Clustering on the panel variable produces an estimator of the VCE that is robust to cross-sectional heteroskedasticity and within-panel (serial) correlation that is asymptotically equivalent to that proposed by Arellano (1987)"](https://www.stata.com/manuals13/xtxtreg.pdf)
+
+We use `fixest::fenegbin` here (the same as `xtreg` in in Stata)
+See more about how robust (clustered) standard errors with fixed effects are calculated by `fixest` [here](https://lrberge.github.io/fixest/articles/standard_errors.html) (same as  `xtreg` showen [here](https://www.stata.com/manuals13/xtxtreg.pdf) )
+
+- fenegbin
+
+> Alternatively, we should consider Zero-inflated models
+
+- gm1 <- mixed_model(corr_count ~ oversight*inbox_count, random = ~ 1 | id, data = d,
+                   family = zi.negative.binomial(), zi_fixed = ~ Year_x_Agency) (https://www.r-bloggers.com/2018/08/zero-inflated-poisson-and-negative-binomial-models-with-glmmadaptive/)
+- zinb <- zeroinfl(corr_count ~ oversight*inbox_count | Year_x_Agrency,
+               dist = "negbin", data = d) #zero inflated nb, in the pscl package (https://francish.net/post/poisson-and-negative-binomial-regression-using-r/)
+
+## Counts (Negative Binomial regression) -  Main agency / department-level 
+
+Here we use data aggregated to the department level for agencies in cabinate departments (+ the EOP) but not for independent agencies. 
+
+### Counts per member per year per agency - Base Model 
+
+#### Base Member-level Coefficient Plots
+
+- Figures: `figs/m_base-[1:4].png`
+
+```{r}
+#| label: "m_base"
+#| fig-cap: "m_base-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_base_cross <-fenegbin (corr_count ~ oversight*inbox_count + 
+                         #chair + ranking_minority + prestige + 
+                    #first_two + #first + second + third + fourth + fifth + sixth + 
+                    # majority + 
+                      presidents_party + chamber | Year_x_Agency,
+                    cluster = "Legislator", 
+                    # family = Negative Binomial(link = "log"),
+           data = d)
+
+
+if(testing){modelsummary::modelsummary(m_base_cross)}
+
+coefplot(m_base_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_base_dnd <-fepois (corr_count ~ oversight*inbox_count + 
+                      # chair + ranking_minority + prestige + 
+                    #first_two + #first + second + third + fourth + fifth + sixth + 
+                   #majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_base_dnd)}
+
+coefplot(m_base_dnd, horiz = T) 
+
+
+
+# 3
+m_logbase_cross <-fenegbin (corr_count ~ oversight*log(inbox_count + 1)  + 
+                      # chair + ranking_minority + prestige + 
+                    #first_two + #first + second + third + fourth + fifth + sixth + 
+                    #majority + 
+                      presidents_party + chamber | Year_x_Agency, 
+                    cluster = "Legislator", 
+                    # family = Negative Binomial(link = "log"),
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logbase_cross)}
+coefplot(m_logbase_cross, horiz = T) 
+
+
+
+# 4
+m_logbase_dnd <-fepois (corr_count ~ oversight*log(inbox_count + 1)  + 
+                         # chair + ranking_minority + prestige + 
+                    #first_two + #first + second + third + fourth + fifth + sixth + 
+                   # majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logtotal_dnd)}
+
+coefplot(m_logbase_dnd, horiz = T) 
+
+
+```
+
+#### Base Model Table 
+
+- Models: `models/models_base.Rdata` 
+
+
+```{r}
+#| label: models_base
+models_base <- list(
+  "(1)" = m_base_cross,
+  "(2)" = m_base_dnd,
+  "(3)" =  m_logbase_cross,
+  "(4)" = m_logbase_dnd
+)
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count"),
+  `(2)` =c("Count"),
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 16,17)
+
+
+# HTML
+modelsummary(models_base,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_base_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_base_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_base, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_base.Rdata"))
+```
+
+
+### Counts per member per year per agency - Oversight-only Model 
+
+#### oversight Member-level Coefficient Plots
+
+- Figures: `figs/m_oversight-[1:4].png`
+
+```{r}
+#| label: "m_oversight"
+#| fig-cap: "m_oversight-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_oversight_cross <-fenegbin (corr_count ~ oversight + 
+                         #chair + ranking_minority + prestige + 
+                    #first_two + #first + second + third + fourth + fifth + sixth + 
+                    # majority + 
+                      presidents_party + chamber | Year_x_Agency,
+                    cluster = "Legislator", 
+                    # family = Negative Binomial(link = "log"),
+           data = d)
+
+
+if(testing){modelsummary::modelsummary(m_oversight_cross)}
+
+coefplot(m_oversight_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_oversight_dnd <-fepois (corr_count ~ oversight + 
+                      # chair + ranking_minority + prestige + 
+                    #first_two + #first + second + third + fourth + fifth + sixth + 
+                   #majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_oversight_dnd)}
+
+coefplot(m_oversight_dnd, horiz = T) 
+
+
+
+
+```
+
+#### oversight Model Table 
+
+- Models: `models/models_oversight.Rdata` 
+
+
+```{r}
+#| label: models_oversight
+models_oversight <- list(
+  "(1)" = m_oversight_cross,
+  "(2)" = m_oversight_dnd
+)
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count"),
+  `(2)` =c("Count"),
+)
+
+attr(rows, 'position') <- c(0)
+
+
+# HTML
+modelsummary(models_oversight,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_oversight_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_oversight_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_oversight, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_oversight.Rdata"))
+```
+
+
+## Counts per member per year per agency - full model 
+
+### Member-level Coefficient Plots
+
+- Figures: `figs/m_total-[1:4].png`
+
+```{r}
+#| label: "m_total"
+#| fig-cap: "m_total_[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# paper table 2
+# Model 1 
+# cross-sectional 
+m_total_cross <-fenegbin (corr_count ~ oversight*inbox_count + 
+                         chair + ranking_minority + prestige + 
+                    first_two + #first + second + third + fourth + fifth + sixth + 
+                    majority + presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_total_cross)}
+
+coefplot(m_total_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_total_dnd <-fepois (corr_count ~ oversight*inbox_count + 
+                       chair + ranking_minority + prestige + 
+                    first_two + #first + second + third + fourth + fifth + sixth + 
+                    majority + presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_total_dnd)}
+
+coefplot(m_total_dnd, horiz = T) 
+
+
+# 3
+m_logtotal_cross <-fenegbin (corr_count ~ oversight*log(inbox_count + 1) + 
+                       chair + ranking_minority + prestige + 
+                    first_two + #first + second + third + fourth + fifth + sixth + 
+                    majority + presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logtotal_cross)}
+coefplot(m_logtotal_cross, horiz = T) 
+
+
+# 4
+m_logtotal_dnd <-fepois (corr_count ~ oversight*log(inbox_count + 1) + 
+                          chair + ranking_minority + prestige + 
+                    first_two + #first + second + third + fourth + fifth + sixth + 
+                    majority + presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    cluster = "Legislator", 
+                    # family = Negative Binomial(link = "log"),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logtotal_dnd)}
+
+coefplot(m_logtotal_dnd, horiz = T) 
+
+
+```
+
+### Total Letters Table 
+
+- Models: `models/models_total.Rdata` 
+
+
+```{r}
+#| label: models_total
+#| 
+models_total <- list(
+  "(1)" = m_total_cross,
+  "(2)" = m_total_dnd,
+  "(3)" =  m_logtotal_cross,
+  "(4)" = m_logtotal_dnd
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count"),
+  `(2)` =c("Count"),
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 24,25)
+
+
+# HTML
+modelsummary(models_total,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_total_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_total_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_total, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_total.Rdata"))
+```
+
+
+
+
+
+## Ideology*Count (Possion)
+
+:::{.warning}
+
+About half our data is dropped due to not all agencies having ideology scores---we should thus only rely on these models for conclusions about ideology. 
+
+:::
+
+```{r}
+load(here::here("data", "rcl_ideology_estimates.rda"))
+
+rcl <- rcl_ideology_estimates |> 
+  mutate(main_agency_acronym = department_agency_acronym,
+         ideology = X.ideo_rating.) 
+
+
+d %<>% left_join(rcl |> 
+                  distinct(
+  main_agency_acronym = department_agency_acronym,
+  ideology = X.ideo_rating.)) %>% 
+  mutate(distance = abs(nominate_dim1 - ideology),
+         alignment = sign(nominate_dim1) == sign(ideology))
+
+```
+
+
+### Ideology Models (binary)
+
+Member-level Coefficient Plots
+
+- Figures: `figs/m_ideo-[1:4].png`
+
+```{r}
+#| label: "m_ideo"
+#| fig-cap: "m_ideo-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_ideo_cross <-fenegbin (corr_count ~ oversight*inbox_count*alignment + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority +
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_ideo_cross)}
+
+coefplot(m_ideo_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_ideo_dnd <-fepois(corr_count ~ oversight*inbox_count*alignment + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_ideo_dnd)}
+
+coefplot(m_ideo_dnd, horiz = T) 
+
+
+
+
+# 3
+m_logideo_cross <-fenegbin (corr_count ~ oversight*log(inbox_count + 1)*alignment  + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority +
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logideo_cross)}
+coefplot(m_logideo_cross, horiz = T) 
+
+
+
+# 4
+m_logideo_dnd <-fepois (corr_count ~ oversight*log(inbox_count + 1)*alignment  + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo_dnd)}
+
+coefplot(m_logideo_dnd, horiz = T) 
+
+
+```
+
+#### Binary Ideology Interaction Table 
+
+- Models: `models/models_ideo.Rdata` 
+
+
+```{r}
+#| label: models_ideo
+
+models_ideo <- list(
+  "(1)" = m_ideo_cross,
+  "(2)" = m_ideo_dnd,
+  "(3)" =  m_logideo_cross,
+  "(4)" = m_logideo_dnd
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count"),
+  `(2)` =c("Count"),
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 24,25)
+
+
+# HTML
+modelsummary(models_ideo,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_ideo_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_ideo_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_ideo, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_ideo.Rdata"))
+```
+
+
+### Ideology Models (continous)
+
+Member-level Coefficient Plots
+
+- Figures: `figs/m_ideo2-[1:4].png`
+
+```{r}
+#| label: "m_ideo2"
+#| fig-cap: "m_ideo2-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_ideo2_cross <-fenegbin (corr_count ~ oversight*inbox_count*distance + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority +
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_ideo2_cross)}
+
+coefplot(m_ideo2_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_ideo2_dnd <-fepois (corr_count ~ oversight*inbox_count*distance + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_ideo2_dnd)}
+
+coefplot(m_ideo2_dnd, horiz = T) 
+
+
+
+# 3
+m_logideo2_cross <-fenegbin (corr_count ~ oversight*log(inbox_count + 1)*distance  + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority +
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logideo2_cross)}
+coefplot(m_logideo2_cross, horiz = T) 
+
+
+
+# 4
+m_logideo2_dnd <-fepois (corr_count ~ oversight*log(inbox_count + 1)*distance  + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo2_dnd)}
+
+coefplot(m_logideo2_dnd, horiz = T) 
+
+
+```
+
+#### Continous ideology Interaction Table 
+
+- Models: `models/models_ideo2.Rdata` 
+
+
+```{r}
+#| label: models_ideo2
+models_ideo2 <- list(
+  "(1)" = m_ideo2_cross,
+  "(2)" = m_ideo2_dnd,
+  "(3)" =  m_logideo2_cross,
+  "(4)" = m_logideo2_dnd
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count"),
+  `(2)` =c("Count"),
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 24,25)
+
+
+# HTML
+modelsummary(models_ideo2,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_ideo2_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_ideo2_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_ideo2, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_ideo2.Rdata"))
+```
+
+---
+
+## Ideology*Count + LES
+
+
+### Ideology Models (binary) with LES
+
+Member-level Coefficient Plots
+
+- Figures: `figs/m_ideo_les-[1:4].png`
+
+```{r}
+#| label: "m_ideo_les"
+#| fig-cap: "m_ideo_les-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_ideo_les_cross <-fenegbin (corr_count ~ oversight*inbox_count*alignment + lesclassic + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority +
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_ideo_les_cross)}
+
+coefplot(m_ideo_les_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_ideo_les_dnd <-fepois (corr_count ~ oversight*inbox_count*alignment + lesclassic + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_ideo_les_dnd)}
+
+coefplot(m_ideo_les_dnd, horiz = T) 
+
+
+# 3
+m_logideo_les_cross <-fenegbin (corr_count ~ oversight*log(inbox_count + 1)*alignment  + lesclassic + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority +
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logideo_les_cross)}
+coefplot(m_logideo_les_cross, horiz = T) 
+
+
+
+# 4
+m_logideo_les_dnd <-fepois (corr_count ~ oversight*log(inbox_count + 1)*alignment  + lesclassic + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo_les_dnd)}
+
+coefplot(m_logideo_les_dnd, horiz = T) 
+
+
+```
+
+#### Binary Ideology Interaction Table with LES
+
+- Models: `models/models_ideo_les.Rdata` 
+
+
+```{r}
+#| label: models_ideo_les
+models_ideo_les <- list(
+  "(1)" = m_ideo_les_cross,
+  "(2)" = m_ideo_les_dnd,
+  "(3)" =  m_logideo_les_cross,
+  "(4)" = m_logideo_les_dnd
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count"),
+  `(2)` =c("Count"),
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 24,25)
+
+
+# HTML
+modelsummary(models_ideo_les,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_ideo_les_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_ideo_les_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_ideo_les, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_ideo.Rdata"))
+```
+
+
+### Ideology Models (continous) with LES 
+
+Member-level Coefficient Plots
+
+- Figures: `figs/m_ideo2-les-[1:4].png`
+
+```{r}
+#| label: "m_ideo2_les"
+#| fig-cap: "m_ideo2_les-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_ideo2_les_cross <-fenegbin (corr_count ~ oversight*inbox_count*distance + lesclassic + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority +
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_ideo2_les_cross)}
+
+coefplot(m_ideo2_les_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_ideo2_les_dnd <-fepois (corr_count ~ oversight*inbox_count*distance + lesclassic + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_ideo2_les_dnd)}
+
+coefplot(m_ideo2_les_dnd, horiz = T) 
+
+
+
+# 3
+m_logideo2_les_cross <-fenegbin (corr_count ~ oversight*log(inbox_count + 1)*distance  + lesclassic + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority +
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logideo2_les_cross)}
+coefplot(m_logideo2_les_cross, horiz = T) 
+
+
+
+# 4
+m_logideo2_les_dnd <-fepois (corr_count ~ oversight*log(inbox_count + 1)*distance  + lesclassic + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo2_les_dnd)}
+
+coefplot(m_logideo2_les_dnd, horiz = T) 
+
+
+```
+
+#### Continous ideology Interaction Table with LES
+
+- Models: `models/models_ideo2.Rdata` 
+
+
+```{r}
+#| label: models_ideo2_les
+models_ideo2_les <- list(
+  "(1)" = m_ideo2_les_cross,
+  "(2)" = m_ideo2_les_dnd,
+  "(3)" =  m_logideo2_les_cross,
+  "(4)" = m_logideo2_les_dnd
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count"),
+  `(2)` =c("Count"),
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 24,25)
+
+
+# HTML
+modelsummary(models_ideo2_les,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_ideo2_les_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_ideo2_les_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_ideo2_les, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_ideo2_les.Rdata"))
+```
+
+
+---
+
+
+# Tables for the paper 
+
+
+## Table 1: 
+
+- Models: `models/models1.Rdata` 
+
+
+```{r}
+#| label: models1
+models1 <- list(
+    "(1)" = m_logbase_cross,
+  "(2)" = m_logbase_dnd,
+  "(3)" = m_logtotal_cross,
+  "(4)" = m_logtotal_dnd
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") ,
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 26,27)
+
+
+# HTML
+modelsummary(models1,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_logtotal_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_logtotal_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models1, rows, cm, gm,  beta, se,
+     file = here::here("models", "models1.Rdata"))
+```
+
+
+
+## Table 2: 
+
+- Models: `models/models2.Rdata` 
+
+
+```{r}
+#| label: models2
+models2 <- list(
+    "(1)" = m_logideo_cross,
+  "(2)" = m_logideo_les_dnd,
+  "(2)" = m_logideo2_cross,
+  "(4)" = m_logideo2_les_dnd
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") ,
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(models2,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_logideo_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_logideo_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models2, rows, cm, gm,  beta, se,
+     file = here::here("models", "models2.Rdata"))
+```
+
+
+
+---
+
+# Count-Count Predictions
+
+
+
+
+- predictions-[n].png
+
+```{r}
+#| label: predictions-base
+#| fig-width: 3.3
+#| fig-height: 3.5
+
+
+d2 <- d |> drop_na(inbox_count,
+                        agency,
+                        chair, 
+                        ranking_minority, 
+                        prestige, 
+                        first,
+                        second,
+                        third,
+                        fourth,
+                        fifth, 
+                        sixth,
+                        Legislator_x_Agency,
+                        Year_x_Agency,
+                        Legislator,
+                        year,
+                        chamber,
+                        majority,
+                        presidents_party) 
+
+values <- d |> 
+  tidyr::expand(oversight = 0, 
+                inbox_count = seq.int(0,24, 12),
+                        agency =  "DOL",
+                        chair = F, 
+                        ranking_minority	= FALSE, 
+                        prestige = FALSE, 
+                        first = FALSE,
+                        second = FALSE,
+                        third = FALSE,
+                        fourth = FALSE,
+                        fifth = FALSE, 
+                        sixth = FALSE, 
+                first_two = FALSE,
+                        
+                        Legislator_x_Agency = "DOL_2605",
+                        Year_x_Agency = "DOL_2010",
+                        Legislator =  "2065",
+                        Year =  "2010",
+                        chamber = "Senate",
+                        majority = TRUE,
+                        presidents_party = F
+                   )
+
+predicted <- predictions(m_logbase_cross,
+                         newdata = values)
+
+# Cross-sectional predictions
+#predicted
+
+predicted |> 
+  ungroup() |> 
+  ggplot() + 
+  aes(x = inbox_count, 
+      y = estimate, # predicted, 
+      ymin = conf.low,# predicted - 1.96*std.error,
+      ymax = conf.high #predicted + 1.96*std.error,
+      ) + 
+    #geom_line(aes(y = inbox_count, x = inbox_count), color = "black", linetype = "dotted") + 
+  geom_pointrange( )  + 
+  labs(x = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency") 
+```
+
+
+
+
+## Count-Count Ideology
+
+
+
+- effects-ideology-original-[n].png
+
+(using m_logideo2_cross because m_logideo_crossR did not work for some reason)
+
+
+- predictions-ideology-[n].png
+
+```{r}
+#| label: predictions-ideology-original
+#| fig-width: 3.3
+#| fig-height: 3.5
+
+
+d2 <- d |> drop_na(inbox_count,
+                        alignment,
+                        distance,
+                        agency,
+                        chair, 
+                        ranking_minority, 
+                        prestige, 
+                        first,
+                        second,
+                        third,
+                        fourth,
+                        fifth, 
+                        sixth,
+                        Legislator_x_Agency,
+                        Year_x_Agency,
+                        Legislator,
+                        year,
+                        chamber,
+                        majority,
+                        presidents_party) 
+
+values <- d2 |> 
+  tidyr::expand(oversight = 0,  inbox_count = seq.int(0,24, 12),
+                        alignment,
+                        # distance,
+                        agency =  "DOL",
+                        chair = FALSE, 
+                        ranking_minority	= FALSE, 
+                        prestige = FALSE, 
+                        first = FALSE,
+                        second = FALSE,
+                        third = FALSE,
+                        fourth = FALSE,
+                        fifth = FALSE, 
+                        sixth = FALSE, 
+                        first_two = FALSE,
+                        Legislator_x_Agency = "DOL_10713",
+                        Year_x_Agency = "DOL_2010",
+                        Legislator =  "10713",
+                        Year =  "2010",
+                        chamber = "Senate",
+                        majority = TRUE,
+                        presidents_party = TRUE
+                   )
+
+predicted <- predictions(m_logideo_cross,
+                         newdata = values)
+
+# Cross-sectional predictions
+# predicted
+
+predicted |> 
+  mutate(`Ideology` = ifelse(alignment, "Aligned", "Unaligned")) |> 
+  ggplot() + 
+  aes(x = inbox_count, 
+      y = estimate, # predicted, 
+      ymin = conf.low,# predicted - 1.96*std.error,
+      ymax = conf.high, #predicted + 1.96*std.error,
+      fill = `Ideology`,
+      shape = `Ideology`,
+      color = `Ideology`,
+      label = `Ideology`,
+      ) + 
+      # geom_text_repel(direction = "y", size = 3, 
+      #                 hjust= -.25, 
+      #                 #min.segment.length = Inf, 
+      #                 force = 2,
+      #                 vjust = 0) + 
+    #geom_line(aes(y = inbox_count, x = inbox_count), color = "black") + 
+  geom_pointrange(position =  position_dodge(width = 4)  )  + 
+   # #geom_line(aes(group = `Ideology`)) + 
+  scale_fill_viridis_d(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_d(begin = 0, end = .6, option = "cividis") + # theme(legend.position = "none")
+  labs(x = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency")
+
+# DISTANCE 
+values <- d2 |> 
+  tidyr::expand(oversight = 0, inbox_count = seq.int(0,24, 12),
+                        #alignment,
+                        distance = c(0,1,2,3,4),
+                        agency =  "DOL",
+                        chair = F, 
+                        ranking_minority	= FALSE, 
+                        prestige = FALSE, 
+                        first = FALSE,
+                        second = FALSE,
+                        third = FALSE,
+                        fourth = FALSE,
+                        fifth = FALSE, 
+                        sixth = FALSE, 
+                first_two = FALSE,
+                        
+                        Legislator_x_Agency = "DOL_2605",
+                        Year_x_Agency = "DOL_2010",
+                        Legislator =  "2065",
+                        Year =  "2010",
+                        chamber = "Senate",
+                        majority = TRUE,
+                        presidents_party = F
+                   )
+
+predicted <- predictions(m_logideo2_cross,
+                         newdata = values)
+
+# Cross-sectional predictions
+#predicted
+
+predicted |> 
+  ungroup() |> 
+  mutate(`Ideological distance` = distance,
+         inbox_count = inbox_count + distance) |> 
+  ggplot() + 
+  aes(x = inbox_count, 
+      y = estimate, # predicted, 
+      ymin = conf.low,# predicted - 1.96*std.error,
+      ymax = conf.high, #predicted + 1.96*std.error,
+      fill = `Ideological distance`,
+      color = `Ideological distance`,
+      label = `Ideological distance`,
+      ) + 
+    #geom_line(aes(y = inbox_count, x = inbox_count), color = "black") + 
+  geom_pointrange(position =  position_dodge(width = 1)  )  + 
+  ##geom_line(aes(group = `Ideological distance`)) + 
+  scale_fill_viridis_c(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_c(begin = 0, end = .6, option = "cividis") + 
+  labs(x = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency") 
+```
+
+
+
+
+---
+
+
+
+# Percent (binomial regression) -  Main agency / department-level 
+
+Here we use data aggregated to the department level for agencies in cabinate departments (+ the EOP) but not for independent agencies. 
+
+## Percent per member per year per agency - Base Model 
+
+### Base Member-level Coefficient Plots
+
+- Figures: `figs/m_percent_base-[1:4].png`
+
+```{r}
+#| label: "m_percent_base"
+#| fig-cap: "m_percent_base-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_percent_base_cross <-feglm(corr_percent ~ inbox_percent | Year_x_Agency,
+                    cluster = "Legislator", 
+                    family = "binomial",
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_base_cross)}
+
+coefplot(m_percent_base_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_percent_base_dnd <-feglm(corr_percent ~ inbox_percent  | Year_x_Agency + Legislator_x_Agency,
+                    family = "binomial",
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_base_dnd)}
+
+coefplot(m_percent_base_dnd, horiz = T) 
+
+
+
+
+# 4
+m_percent_base_dnd <-feglm(corr_percent~ inbox_percent   
+                           | Year_x_Agency + Legislator_x_Agency, 
+                    family = "binomial",
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_total_dnd)}
+
+coefplot(m_percent_base_dnd, horiz = T) 
+
+
+```
+
+### Base Model Table 
+
+- Models: `models/models_percent_base.Rdata` 
+
+
+```{r}
+#| label: models_percent_base
+models_percent_base <- list(
+  "(1)" = m_percent_base_cross,
+  "(2)" = m_percent_base_dnd,
+  "(3)" =  m_percent_base_cross,
+  "(4)" = m_percent_base_dnd
+)
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("percent"),
+  `(2)` =c("percent"),
+  `(3)` = c("percent") ,
+  `(4)` = c("percent") 
+)
+
+
+attr(rows, 'position') <- c(0, 16,17)
+
+
+# HTML
+modelsummary(models_percent_base,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_percent_base_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_percent_base_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_percent_base, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_percent_base.Rdata"))
+```
+
+## percents per member per year per agency - full model 
+
+### Member-level Coefficient Plots
+
+- Figures: `figs/m_percent_total-[1:4].png`
+
+```{r}
+#| label: "m_percent_total"
+#| fig-cap: "m_percent_total-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# paper table 2
+# Model 1 
+# cross-sectional 
+m_percent_total_cross <-feglm(corr_percent ~ inbox_percent*oversight  | Year_x_Agency,
+                    family = "binomial",
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_total_cross)}
+
+coefplot(m_percent_total_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_percent_total_dnd <-feglm(corr_percent ~ inbox_percent*oversight  | Year_x_Agency + Legislator_x_Agency, 
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_total_dnd)}
+
+coefplot(m_percent_total_dnd, horiz = T) 
+
+
+
+
+# 3
+m_percent_total_cross <-feglm(corr_percent ~ inbox_percent*oversight | Year_x_Agency, 
+                    family = "binomial",
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_percent_total_cross)}
+coefplot(m_percent_total_cross, horiz = T) 
+
+
+# 4
+m_percent_total_dnd <-feglm(corr_percent ~ inbox_percent*oversight  | Year_x_Agency + Legislator_x_Agency, 
+                    cluster = "Legislator", 
+                    family = "binomial",
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_total_dnd)}
+
+coefplot(m_percent_total_dnd, horiz = T) 
+
+
+```
+
+### Total Letters Table 
+
+- Models: `models/models_percent_total.Rdata` 
+
+
+```{r}
+#| label: models_percent_total
+models_percent_total <- list(
+  "(1)" = m_percent_total_cross,
+  "(2)" = m_percent_total_dnd,
+  "(3)" =  m_percent_total_cross,
+  "(4)" = m_percent_total_dnd
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("percent"),
+  `(2)` =c("percent"),
+  `(3)` = c("percent") ,
+  `(4)` = c("percent") 
+)
+
+
+attr(rows, 'position') <- c(0, 24,25)
+
+
+# HTML
+modelsummary(models_percent_total,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_percent_total_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_percent_total_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_percent_total, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_percent_total.Rdata"))
+```
+
+
+
+
+
+## Ideology*Percent (Binomial)
+
+
+
+### Ideology Models (binary)
+
+Member-level Coefficient Plots
+
+- Figures: `figs/m_percent_ideo-[1:4].png`
+
+```{r}
+#| label: "m_percent_ideo"
+#| fig-cap: "m_percent_ideo-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_percent_ideo_cross <-feglm(corr_percent ~ inbox_percent*alignment  | Year_x_Agency,
+                    family = "binomial",
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_ideo_cross)}
+
+coefplot(m_percent_ideo_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_percent_ideo_dnd <-feglm(corr_percent ~ inbox_percent*alignment | Year_x_Agency + Legislator_x_Agency, 
+                    family = "binomial",
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_ideo_dnd)}
+
+coefplot(m_percent_ideo_dnd, horiz = T) 
+
+
+#OVER SIGHT MODELS 
+# 3
+m_percent_ideo_cross <-feglm(corr_percent~ inbox_percent*alignment   | Year_x_Agency, 
+                    family = "binomial",
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_percent_ideo_cross)}
+coefplot(m_percent_ideo_cross, horiz = T) 
+
+
+
+# 4
+m_percent_ideo_dnd <-feglm(corr_percent~ inbox_percent*alignment   | Year_x_Agency + Legislator_x_Agency, 
+                    family = "binomial",
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_total_dnd)}
+
+coefplot(m_percent_ideo_dnd, horiz = T) 
+
+
+```
+
+#### Binary Ideology Interaction Table 
+
+- Models: `models/models_percent_ideo.Rdata` 
+
+
+```{r}
+#| label:  models_percent_ideo
+models_percent_ideo <- list(
+  "(1)" = m_percent_ideo_cross,
+  "(2)" = m_percent_ideo_dnd,
+  "(3)" =  m_percent_ideo_cross,
+  "(4)" = m_percent_ideo_dnd
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("percent"),
+  `(2)` =c("percent"),
+  `(3)` = c("percent") ,
+  `(4)` = c("percent") 
+)
+
+
+attr(rows, 'position') <- c(0, 24,25)
+
+
+# HTML
+modelsummary(models_percent_ideo,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_percent_ideo_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_percent_ideo_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_percent_ideo, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_percent_ideo.Rdata"))
+```
+
+
+### Ideology Models (continous)
+Member-level Coefficient Plots
+
+- Figures: `figs/m_percent_ideo2-[1:4].png`
+
+```{r}
+#| label: "m_percent_ideo2"
+#| fig-cap: "m_percent_ideo2-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_percent_ideo2_cross <-feglm(corr_percent ~ inbox_percent*distance  | Year_x_Agency,
+                    family = "binomial",
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_ideo2_cross)}
+
+coefplot(m_percent_ideo2_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_percent_ideo2_dnd <-feglm(corr_percent ~ inbox_percent*distance  | Year_x_Agency + Legislator_x_Agency,
+                    family = "binomial",
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_ideo2_dnd)}
+
+coefplot(m_percent_ideo2_dnd, horiz = T) 
+
+
+
+# 3
+m_percent_ideo2_cross <-feglm(corr_percent~ inbox_percent*distance | Year_x_Agency, 
+                    family = "binomial",
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_percent_ideo2_cross)}
+coefplot(m_percent_ideo2_cross, horiz = T) 
+
+
+
+# 4
+m_percent_ideo2_dnd <-feglm(corr_percent~ inbox_percent*distance   | Year_x_Agency + Legislator_x_Agency, 
+                    family = "binomial",
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_total_dnd)}
+
+coefplot(m_percent_ideo2_dnd, horiz = T) 
+
+
+```
+
+#### Continous ideology Interaction Table 
+
+- Models: `models/models_percent_ideo2.Rdata` 
+
+
+```{r}
+#| label: models_percent_ideo2
+models_percent_ideo2 <- list(
+  "(1)" = m_percent_ideo2_cross,
+  "(2)" = m_percent_ideo2_dnd,
+  "(3)" =  m_percent_ideo2_cross,
+  "(4)" = m_percent_ideo2_dnd
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("percent"),
+  `(2)` =c("percent"),
+  `(3)` = c("percent") ,
+  `(4)` = c("percent") 
+)
+
+
+attr(rows, 'position') <- c(0, 24,25)
+
+
+# HTML
+modelsummary(models_percent_ideo2,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_percent_ideo2_dnd$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_percent_ideo2_dnd$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models_percent_ideo2, rows, cm, gm,  beta, se,
+     file = here::here("models", "models_percent_ideo2.Rdata"))
+```
+
+
+
+## Percent-Percent Predictions
+
+- predictions_percent-[n].png
+
+```{r}
+#| label: predictions_percent
+#| fig-width: 3.3
+#| fig-height: 3.5
+
+
+d2 <- d |> drop_na(inbox_count,
+                        alignment,
+                        distance,
+                        agency,
+                        Legislator_x_Agency,
+                        Year_x_Agency,
+                        Legislator) 
+
+values <- d2 |> 
+  tidyr::expand(oversight = 0,  inbox_percent = seq.int(0,1, .25),
+                        alignment,
+                        # distance,
+                        agency =  "DOL",
+                        sixth = FALSE, 
+                first_two = FALSE,
+                        Legislator_x_Agency = "DOL_2605",
+                        Year_x_Agency = "DOL_2010",
+                        Legislator =  "2065",
+                        Year =  "2010",
+                        chamber = "Senate"
+                   )
+
+predicted <- predictions(m_percent_ideo_cross,
+                         newdata = values)
+
+# Cross-sectional predictions
+# predicted
+
+predicted |> 
+  mutate(`Ideology` = ifelse(alignment, "Aligned", "Unaligned")) |> 
+  ggplot() + 
+  aes(x = inbox_percent*100, 
+      y = estimate*100,, # predicted, 
+      ymin = conf.low*100,,# predicted - 1.96*std.error,
+      ymax = conf.high*100,, #predicted + 1.96*std.error,
+      fill = `Ideology`,
+      shape = `Ideology`,
+      color = `Ideology`,
+      label = `Ideology`,
+      ) + 
+      # geom_text_repel(direction = "y", size = 3, 
+      #                 hjust= -.25, 
+      #                 #min.segment.length = Inf, 
+      #                 force = 2,
+      #                 vjust = 0) + 
+  geom_pointrange(position =  position_dodge(width = 1)  )  + 
+   # geom_line(aes(group = `Ideology`)) + 
+  scale_fill_viridis_d(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_d(begin = 0, end = .6, option = "cividis") + # theme(legend.position = "none")
+  labs(x = "Percent of Newsletter Mentions of a Given Agency",
+       y = "Percent of Requests to that Agency")
+
+# DISTANCE 
+values <- d2 |> 
+  tidyr::expand(oversight = 0,  inbox_percent = seq.int(0,1, .25),
+                        #alignment,
+                        distance = c(0,1,2,3,4),
+                        agency =  "DOL",
+                        Legislator_x_Agency = "DOL_2605",
+                        Year_x_Agency = "DOL_2010",
+                        Legislator =  "2065",
+                        Year =  "2010",
+                        chamber = "Senate"
+                   )
+
+predicted <- predictions(m_percent_ideo2_cross,
+                         newdata = values)
+
+# Cross-sectional predictions
+#predicted
+
+predicted |> 
+  ungroup() |> 
+  mutate(`Ideological distance` = distance,
+         inbox_percent = inbox_percent+distance/100) |> 
+  ggplot() + 
+  aes(x = inbox_percent*100,, 
+      y = estimate*100,, # predicted, 
+      ymin = conf.low*100,,# predicted - 1.96*std.error,
+      ymax = conf.high*100,, #predicted + 1.96*std.error,
+      fill = `Ideological distance`,
+      color = `Ideological distance`,
+      label = `Ideological distance`,
+      ) + 
+  geom_pointrange(position =  position_dodge(width = 0)  )  + 
+  #geom_line(aes(group = `Ideological distance`)) + 
+  scale_fill_viridis_c(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_c(begin = 0, end = .6, option = "cividis") + 
+  labs(x = "Percent of Newsletter Mentions of a Given Agency",
+       y = "Percent of Requests to that Agency")
+```
+
+
+
+---
+
+# Tests 
+
+
+# Jessie's Revised Models and Tables for Paper
+
+## Base Models
+
+```{r}
+#| label: "m_baseREVISED"
+#| fig-cap: "m_baseREVISED-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_base_crossR <-fenegbin (corr_count ~ inbox_count +
+                         first_two + majority + 
+                         chair + ranking_minority + prestige + 
+                      presidents_party + chamber | Year_x_Agency,
+                    cluster = "Legislator", 
+                    # family = Negative Binomial(link = "log"),
+           data = d)
+
+
+if(testing){modelsummary::modelsummary(m_base_cross)}
+
+coefplot(m_base_crossR, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_base_dndR <-fepois (corr_count ~ inbox_count +
+                         first_two + majority + 
+                         chair + ranking_minority + prestige + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_base_dndR)}
+
+coefplot(m_base_dndR, horiz = T) 
+
+
+
+# 3
+m_logbase_crossR <-fenegbin (corr_count ~ log(inbox_count + 1)  + 
+                       first_two + majority + 
+                         chair + ranking_minority + prestige + 
+                      presidents_party + chamber | Year_x_Agency,
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logbase_crossR)}
+coefplot(m_logbase_crossR, horiz = T) 
+
+
+
+# 4
+m_logbase_dndR <-fepois (corr_count ~ log(inbox_count + 1)  + 
+                          first_two + majority + 
+                         chair + ranking_minority + prestige + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logtotal_dndR)}
+
+coefplot(m_logbase_dndR, horiz = T) 
+
+
+```
+
+
+## Base Model Table
+
+- Models: `models/models1REVISED.Rdata` 
+
+```{r}
+
+#| label: models1Revised
+
+models1R <- list(
+  "(1)" = m_base_crossR,
+  "(2)" = m_base_dndR,
+  "(3)" =  m_logbase_crossR,
+  "(4)" = m_logbase_dndR
+)
+
+rows <- tibble(
+  term = c("Dependent Variable"),
+  `(1)` = c("Count"),
+  `(2)` =c("Count"),
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 16,17)
+
+
+# HTML
+modelsummary(models1R,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_base_dndR$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_base_dndR$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models1R, rows, cm, gm,  beta, se,
+     file = here::here("models", "models1REVISED.Rdata"))
+```
+
+## Ideology Models, REVISED
+
+### Ideolology Models Distance and Aligned
+
+- Models: `models/models2REVISED.Rdata` 
+
+```{r}
+#| label: "m_ideo2_REVISED"
+#| fig-cap: "m_ideo2_REVISED-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_logideo_crossR <-fenegbin (corr_count ~ log(inbox_count + 1)*distance + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo_crossR)}
+
+coefplot(m_logideo_crossR, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_logideo_dndR <-fepois (corr_count ~ log(inbox_count + 1)*distance + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo_dndR)}
+
+coefplot(m_logideo_dndR, horiz = T) 
+
+
+
+# 3
+m_logideo2_crossR <-fenegbin (corr_count ~ log(inbox_count + 1)*alignment  + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logideo2_crossR)}
+coefplot(m_logideo2_crossR, horiz = T) 
+
+
+
+# 4
+m_logideo2_dndR <-fepois (corr_count ~ log(inbox_count + 1)*alignment  + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo2_dndR)}
+
+coefplot(m_logideo2_dndR, horiz = T) 
+
+```
+
+### Ideolology Models Distance and Aligned Table
+
+```{r}
+#| label: models2REVISED
+
+# models2R <- list(
+#     "(1)" = m_logideo_crossR,
+#   "(2)" = m_logideo_dndR,
+#   "(3)" = m_logideo2_crossR,
+#   "(4)" = m_logideo2_dndR
+# )
+
+#removed diff in diff models
+models2R <- list(
+    "(1)" = m_logideo2_crossR,
+  "(2)" = m_logideo_crossR
+)
+
+# rows <- tibble(
+#   term = c("Dependent variable"),
+#   `(1)` = c("Count") ,
+#   `(2)` = c("Count") ,
+#   `(3)` = c("Count") ,
+#   `(4)` = c("Count") 
+# )
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") 
+)
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(models2R,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+# beta <- m_logideo_dndR$coefficients %>%
+#   round(3) %>% 
+#   as_tibble(rownames = "beta") %>% 
+#   pivot_wider(names_from = beta)
+
+# se <- m_logideo_dndR$se %>%
+#   round(3) %>% as_tibble(rownames = "se") %>%
+#   pivot_wider(names_from = se)
+
+save(models2R, rows, cm, gm,  beta, se,
+     file = here::here("models", "models2REVISED.Rdata"))
+```
+
+
+## Count-Count Predictions
+
+- predictions-[n]REVISED.png
+
+```{r}
+#| label: predictionsR
+#| fig-width: 3.3
+#| fig-height: 3.5
+
+
+d2 <- d |> drop_na(inbox_count,
+                        alignment,
+                        distance,
+                        agency,
+                        chair, 
+                        ranking_minority, 
+                        prestige, 
+                        first,
+                        second,
+                        third,
+                        fourth,
+                        fifth, 
+                        sixth,
+                        Legislator_x_Agency,
+                        Year_x_Agency,
+                        Legislator,
+                        year,
+                        chamber,
+                        majority,
+                        presidents_party) 
+
+values <- d2 |> 
+  tidyr::expand(oversight = 0,  inbox_count = seq.int(0,24, 12),
+                        alignment,
+                        # distance,
+                        agency =  "DOL",
+                        chair = FALSE, 
+                        ranking_minority	= FALSE, 
+                        prestige = FALSE, 
+                        first = FALSE,
+                        second = FALSE,
+                        third = FALSE,
+                        fourth = FALSE,
+                        fifth = FALSE, 
+                        sixth = FALSE, 
+                        first_two = FALSE,
+                        Legislator_x_Agency = "DOL_10713",
+                        Year_x_Agency = "DOL_2010",
+                        Legislator =  "10713",
+                        Year =  "2010",
+                        chamber = "Senate",
+                        majority = TRUE,
+                        presidents_party = TRUE
+                   )
+
+predicted <- predictions(m_logideo_cross,
+                         newdata = values)
+
+# Cross-sectional predictions
+# predicted
+
+predicted |> 
+  mutate(`Ideology` = ifelse(alignment, "Aligned", "Unaligned")) |> 
+  ggplot() + 
+  aes(x = inbox_count, 
+      y = estimate, # predicted, 
+      ymin = conf.low,# predicted - 1.96*std.error,
+      ymax = conf.high, #predicted + 1.96*std.error,
+      fill = `Ideology`,
+      shape = `Ideology`,
+      color = `Ideology`,
+      label = `Ideology`,
+      ) + 
+      # geom_text_repel(direction = "y", size = 3, 
+      #                 hjust= -.25, 
+      #                 #min.segment.length = Inf, 
+      #                 force = 2,
+      #                 vjust = 0) + 
+  geom_pointrange(position =  position_dodge(width = 4)  )  + 
+   # geom_line(aes(group = `Ideology`)) + 
+  scale_fill_viridis_d(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_d(begin = 0, end = .6, option = "cividis") + # theme(legend.position = "none")
+  labs(x = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency")
+
+# DISTANCE 
+values <- d2 |> 
+  tidyr::expand(oversight = 0, inbox_count = seq.int(0,24, 12),
+                        #alignment,
+                        distance = c(0,1,2,3,4),
+                        agency =  "DOL",
+                        chair = F, 
+                        ranking_minority	= FALSE, 
+                        prestige = FALSE, 
+                        first = FALSE,
+                        second = FALSE,
+                        third = FALSE,
+                        fourth = FALSE,
+                        fifth = FALSE, 
+                        sixth = FALSE, 
+                first_two = FALSE,
+                        
+                        Legislator_x_Agency = "DOL_2605",
+                        Year_x_Agency = "DOL_2010",
+                        Legislator =  "2065",
+                        Year =  "2010",
+                        chamber = "Senate",
+                        majority = TRUE,
+                        presidents_party = F
+                   )
+
+predicted <- predictions(m_logideo2_cross,
+                         newdata = values)
+
+# Cross-sectional predictions
+#predicted
+
+predicted |> 
+  ungroup() |> 
+  mutate(`Ideological distance` = distance,
+         inbox_count = inbox_count + distance) |> 
+  ggplot() + 
+  aes(x = inbox_count, 
+      y = estimate, # predicted, 
+      ymin = conf.low,# predicted - 1.96*std.error,
+      ymax = conf.high, #predicted + 1.96*std.error,
+      fill = `Ideological distance`,
+      color = `Ideological distance`,
+      label = `Ideological distance`,
+      ) + 
+  geom_pointrange(position =  position_dodge(width = 1)  )  + 
+  #geom_line(aes(group = `Ideological distance`)) + 
+  scale_fill_viridis_c(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_c(begin = 0, end = .6, option = "cividis") + 
+  labs(x = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency") 
+
+
+```
+
+
+## Oversight Models, REVISED
+
+### Oversight Models
+
+- Models: `models/models3REVISED.Rdata` 
+
+```{r}
+
+#| label: "m_logover2_REVISED"
+#| fig-cap: "m_logover2_REVISED-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_over_crossR <-fenegbin (corr_count ~ oversight*inbox_count + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_over_crossR)}
+
+coefplot(m_over_crossR, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_over_dndR <-fepois (corr_count ~ oversight*inbox_count +
+                   chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_over_dndR)}
+
+coefplot(m_over_dndR, horiz = T) 
+
+
+
+# 3
+m_logover_crossR <-fenegbin (corr_count ~ oversight*log(inbox_count + 1)  + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logover_crossR)}
+coefplot(m_logover_crossR, horiz = T) 
+
+
+
+# 4
+m_logover_dndR <-fepois (corr_count ~ oversight*log(inbox_count + 1)  + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover_dndR)}
+
+coefplot(m_logover_dndR, horiz = T) 
+
+
+
+
+# 3-oversight-only
+m_logover_crossR_oversight <-fepois (corr_count ~ log(inbox_count + 1)  + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d |>filter(oversight==1) )
+
+if(testing){modelsummary::modelsummary(m_logover_crossR_oversight)}
+coefplot(m_logover_crossR_oversight, horiz = T) 
+
+
+
+# 4-oversight-only
+m_logover_dndR_oversight <-fepois (corr_count ~ log(inbox_count + 1)  + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority + 
+                      presidents_party | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d |>filter(oversight==1) )
+
+if(testing){modelsummary::modelsummary(m_logover_dndR_oversight)}
+
+coefplot(m_logover_dndR_oversight, horiz = T) 
+
+
+
+# 3-non-oversight-only
+m_logover_crossR_non_oversight <-fenegbin (corr_count ~ log(inbox_count + 1)  + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party  | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d |>filter(oversight==0)  )
+
+if(testing){modelsummary::modelsummary(m_logover_crossR_non_oversight)}
+coefplot(m_logover_crossR_non_oversight, horiz = T) 
+
+
+
+# 4-non-oversight-only
+m_logover_dndR_non_oversight <-fepois (corr_count ~ log(inbox_count + 1)  + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority + 
+                      presidents_party  | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d |>filter(oversight==0) )
+
+if(testing){modelsummary::modelsummary(m_logover_dndR_non_oversight)}
+
+coefplot(m_logover_dndR_non_oversight, horiz = T) 
+
+
+```
+
+
+
+### Oversight Model Table
+
+```{r}
+#| label: models3REVISED
+
+models3R <- list(
+    "(1)" = m_over_crossR,
+  "(2)" = m_over_dndR,
+  "(3)" = m_logover_crossR,
+  "(4)" = m_logover_dndR
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") ,
+  `(3)` = c("Count") ,
+  `(4)` = c("Count")
+)
+
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+#modelsummary leaves out the interaction
+modelsummary(models3R,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          ""))
+
+
+beta <- m_over_dndR$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_over_dndR$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models3R, rows, cm, gm,  beta, se,
+     file = here::here("models", "models3REVISED.Rdata"))
+```
+
+
+
+## Count-Count Oversight Predictions
+
+
+```{r, eval=FALSE}
+#| label: effects-oversight
+#| fig-width: 3.3
+#| fig-height: 3.5
+
+# MARGINAL EFFECTS 
+plot_comparisons(m_logover_crossR, 
+                 condition = "inbox_count", 
+                 variables = "oversight",
+                 draw = F) |> ggplot() + 
+  geom_pointrange(aes(x = inbox_count, y = estimate, ymin = conf.low, ymax = conf.high ) ) + 
+  scale_x_continuous(limits = c(0, 20))+
+  scale_y_continuous(limits = c(-.5, .75)) +
+  #geom_hline(yintercept = 0, color = "grey", linetype = "dotted") + 
+  labs(title = "Marginal Effect of Oversight Committee Membership\nCoss Sectional",
+         x = "Newsletter Mentions of a Given Agency",
+       y = "Marginal Effect on Requests to that Agency") + 
+  theme(panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+
+# MARGINAL EFFECTS 
+plot_comparisons(m_logover_dndR, 
+                 condition = "inbox_count", 
+                 variables = "oversight",
+                 draw = F) |> ggplot() + 
+  geom_pointrange(aes(x = inbox_count, y = estimate, ymin = conf.low, ymax = conf.high ) ) + 
+  scale_x_continuous(limits = c(0, 20))+
+  #scale_y_continuous(limits = c(-.5, .75)) +
+  #geom_hline(yintercept = 0, color = "grey", linetype = "dotted") + 
+  labs(title = "Marginal Effect of Oversight Committee Membership\nDiff in Diff",
+         x = "Newsletter Mentions of a Given Agency",
+       y = "Marginal Effect on Requests to that Agency") + 
+  theme(panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+```
+
+### Cross-sectional Predictions 
+```{r}
+#| label: predictions-oversight
+#| fig-width: 3.5
+#| fig-height: 3.5
+
+
+## PREDICTIONS 
+
+values <- d2 |> 
+  tidyr::expand(oversight = c(0, 1), 
+                #inbox_count = seq.int(0, 24, 12),
+                inbox_count = c(0,1,10),
+                agency = "DOL",
+                chair = 1, 
+                ranking_minority = 0, 
+                prestige = 0, 
+                first = 0,
+                second = 0,
+                third = 0,
+                fourth = 0,
+                fifth = 0, 
+                sixth = 0, 
+                first_two = 0,
+                Legislator_x_Agency = "DOL_29918",
+                Year_x_Agency = "DOL_2010",
+                Legislator = "29918",
+                Year = "2010",
+                chamber = "Senate",
+                majority = 1,
+                presidents_party = 0
+  )
+
+
+predicted <- predictions(m_logover_crossR,
+                         newdata = values)
+
+
+predicted |> 
+  mutate(`Oversight` = ifelse(oversight == 1, "Oversight Member", "Non-member")) |> 
+  ggplot() + 
+  aes(x = as.factor(inbox_count), 
+      y = estimate, 
+      ymin = conf.low,
+      ymax = conf.high, 
+      color = Oversight,
+      fill = Oversight,
+      shape = Oversight
+  ) + 
+  #geom_line(aes(y = inbox_count, x = inbox_count), color = "black") + 
+  geom_pointrange(position = position_dodge(width = .2)) +
+  #scale_x_continuous(breaks = c(0,1,10)) + 
+  scale_y_continuous(breaks = scales::breaks_pretty()) + 
+  scale_fill_viridis_d(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_d(begin = 0, end = .6, option = "cividis") +
+  labs(x = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency") + 
+  theme(panel.grid.major.x = element_blank())
+
+
+predicted |> 
+  mutate(`Oversight` = ifelse(oversight == 1, "Oversight Member", "Non-member")) |> 
+  ggplot() + 
+  aes(x = `Oversight`, 
+      y = estimate, 
+      ymin = conf.low,
+      ymax = conf.high, 
+      color = as.factor(inbox_count),
+      fill = as.factor(inbox_count),
+      shape = as.factor(inbox_count)
+  ) + 
+  #geom_line(aes(y = inbox_count, x = inbox_count), color = "black") + 
+  geom_pointrange(position = position_dodge(width = .2)) +
+    scale_y_continuous(breaks = scales::breaks_pretty()) + 
+  scale_fill_viridis_d(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_d(begin = 0, end = .6, option = "cividis") +
+  labs(color = "Newsletter Mentions of a Given Agency",
+       shape = "Newsletter Mentions of a Given Agency",
+       fill = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency") + 
+  theme(panel.grid.major.x = element_blank())
+```
+
+### Diff in diff Predictions
+
+```{r}
+#| label: predictions-oversight-dnd
+#| fig-width: 3.5
+#| fig-height: 3.5
+
+# find a member who joined or left an oversight committee
+members_for_prediction <- d2 |> distinct(icpsr_agency, oversight) |> count(icpsr_agency) |> filter(n>2) 
+
+# d2 |> 
+#   ggplot() + 
+#   aes(x = inbox_count, y = corr_count, color = agency) + 
+#   geom_point()
+
+# members_for_prediction |> view()
+
+ # d2 |> ungroup() |> 
+ #   filter(
+ #   #chamber == "Senate",
+ #   icpsr_agency %in% members_for_prediction$icpsr_agency,
+ #   inbox_count > 0,
+ #   corr_count > 0) |> #view()
+ #   distinct(bioname, icpsr_agency, inbox_count, corr_count) |> # view()
+ #     count(icpsr_agency, sort = T)
+ # 
+
+
+
+## PREDICTIONS 
+values <- d2 |> 
+  tidyr::expand(oversight = c(0, 1), 
+                inbox_count = c(0, 1, 10),
+                agency = "DHS",
+                chair = 1, 
+                ranking_minority = 0, 
+                prestige = 0, 
+                first = 0,
+                second = 0,
+                third = 0,
+                fourth = 0,
+                fifth = 0, 
+                sixth = 0, 
+                first_two = 0,
+                Legislator_x_Agency = "DHS_20729",
+                Year_x_Agency = "DHS_2010",
+                Legislator = "20729",
+                Year = "2010",
+                chamber = "Senate",
+                majority = 1,
+                presidents_party = 0
+  )
+
+
+predicted <- predictions(m_logover_dndR,
+                         newdata = values)
+
+
+predicted |> 
+  mutate(`Oversight` = ifelse(oversight == 1, "Oversight Member", "Non-member")) |> 
+  ggplot() + 
+  aes(x = as.factor(inbox_count), 
+      y = estimate, 
+      ymin = conf.low,
+      ymax = conf.high, 
+      color = Oversight,
+      fill = Oversight,
+      shape = Oversight,
+      group = Oversight
+  ) + 
+  #geom_line(aes(y = inbox_count, x = inbox_count), color = "black") + 
+  geom_line() + 
+    geom_pointrange(position = position_dodge(width = .1)) +
+  #scale_x_continuous(breaks = c(0,1,10)) + 
+  scale_y_continuous(breaks = scales::breaks_pretty()) + 
+  scale_fill_viridis_d(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_d(begin = 0, end = .6, option = "cividis") +
+  labs(x = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency")
+
+predicted |> 
+  mutate(`Oversight` = ifelse(oversight == 1, "Oversight Member", "Non-member")) |> 
+  ggplot() + 
+  aes(x = `Oversight`, 
+      y = estimate, 
+      ymin = conf.low,
+      ymax = conf.high, 
+      color = as.factor(inbox_count),
+      fill = as.factor(inbox_count),
+      shape = as.factor(inbox_count),
+      group = as.factor(inbox_count)
+  ) + 
+  geom_line() +
+  geom_pointrange(position = position_dodge(width = .1)) +
+    scale_y_continuous(breaks = scales::breaks_pretty()) + 
+  scale_fill_viridis_d(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_d(begin = 0, end = .6, option = "cividis") +
+  labs(color = "Newsletter Mentions of a Given Agency",
+       shape = "Newsletter Mentions of a Given Agency",
+       fill = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency")
+```
+
+## Count-count chair 
+
+Using log base model 
+
+
+```{r}
+#| label: effects-chair
+#| fig-width: 3
+#| fig-height: 3.5
+
+# MARGINAL EFFECTS 
+plot_comparisons(m_logbase_crossR, 
+                 condition = "inbox_count", 
+                 variables = "chair",
+                 draw = F) |> 
+  ggplot() + 
+  geom_pointrange(aes(x = inbox_count, y = estimate, ymin = conf.low, ymax = conf.high ) ) + 
+  scale_x_continuous(limits = c(0, 20))+
+  scale_y_continuous(limits = c(0, 3)) +
+  #geom_hline(yintercept = 0, color = "grey", linetype = "dotted") + 
+  labs(title = "Marginal Effect of Chair Position",
+         x = "Newsletter Mentions of a Given Agency",
+       y = "Marginal Effect on Requests to that Agency")
+```
+
+
+
+
+```{r}
+#| label: predictions-chair
+#| fig-width: 3.3
+#| fig-height: 3.5
+
+
+
+
+values_chair <- d2 |> 
+  tidyr::expand(chair = c(FALSE, TRUE), 
+                inbox_count = seq.int(0, 24, 12),
+                agency = "DOL",
+                oversight = FALSE,        # hold constant
+                ranking_minority = FALSE, 
+                prestige = FALSE, 
+                first = FALSE,
+                second = FALSE,
+                third = FALSE,
+                fourth = FALSE,
+                fifth = FALSE, 
+                sixth = FALSE, 
+                first_two = FALSE,
+                Legislator_x_Agency = "DOL_10713",
+                Year_x_Agency = "DOL_2010",
+                Legislator = "10713",
+                Year = "2010",
+                chamber = "Senate",
+                majority = TRUE,
+                presidents_party = TRUE
+  )
+
+predicted_chair <- predictions(m_logbase_crossR,  # same cross-sectional count model
+                               newdata = values_chair)
+
+predicted_chair |> 
+  mutate(`Chair Status` = ifelse(chair, "Committee Chair", "Non-chair")) |> 
+  ggplot() + 
+  aes(x = inbox_count, 
+      y = estimate, 
+      ymin = conf.low, 
+      ymax = conf.high,
+      color = `Chair Status`,
+      fill = `Chair Status`,
+      shape = `Chair Status`
+  ) + 
+    #geom_line(aes(y = inbox_count, x = inbox_count), color = "black") + 
+  geom_pointrange(position = position_dodge(width = 3)) +
+  scale_fill_viridis_d(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_d(begin = 0, end = .6, option = "cividis") +
+  labs(x = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency")
+
+
+
+
+```
+
+
+
+---
+
+# Count-Count Predictions
+
+
+
+
+- predictions-[n].png
+
+```{r}
+#| label: predictions
+#| fig-width: 3.3
+#| fig-height: 3.5
+
+
+d2 <- d |> drop_na(inbox_count,
+                        agency,
+                        chair, 
+                        ranking_minority, 
+                        prestige, 
+                        first,
+                        second,
+                        third,
+                        fourth,
+                        fifth, 
+                        sixth,
+                        Legislator_x_Agency,
+                        Year_x_Agency,
+                        Legislator,
+                        year,
+                        chamber,
+                        majority,
+                        presidents_party) 
+
+breaks = seq.int(0,10, 1)
+
+
+# DOL_29918
+
+values <- d |> 
+  tidyr::expand(oversight = 0, inbox_count = breaks,
+                        agency =  "DOL",
+                        chair = F, 
+                        ranking_minority	= FALSE, 
+                        prestige = FALSE, 
+                        first = FALSE,
+                        second = FALSE,
+                        third = FALSE,
+                        fourth = FALSE,
+                        fifth = FALSE, 
+                        sixth = FALSE, 
+                first_two = FALSE,
+                        
+                        Legislator_x_Agency = "DOL_29918",
+                        Year_x_Agency = "DOL_2010",
+                        Legislator =  "29918",
+                        Year =  "2010",
+                        chamber = "Senate",
+                        majority = TRUE,
+                        presidents_party = F
+                   )
+
+predicted <- predictions(m_logbase_crossR,
+                         newdata = values)
+
+# Cross-sectional predictions
+#predicted
+
+predicted |> 
+  ungroup() |> 
+  ggplot() + 
+  aes(x = inbox_count, 
+      y = estimate, # predicted, 
+      ymin = conf.low,# predicted - 1.96*std.error,
+      ymax = conf.high #predicted + 1.96*std.error,
+      ) + 
+   # geom_line(aes(y = inbox_count, x = inbox_count), color = "black", linetype = "dotted") + 
+  geom_pointrange( )  + 
+  scale_x_continuous(breaks = breaks) + 
+  labs(x = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency") + 
+  theme(panel.grid.major.x = element_blank(),
+        panel.grid.minor.x = element_blank())
+
+```
+
+
+
+
+## Count-Count Ideology
+
+
+
+- effects-ideology-[n].png
+
+(using m_logideo2_cross because m_logideo_crossR did not work for some reason)
+
+
+```{r, eval=FALSE}
+#| label: effects-ideology
+#| fig-width: 3
+#| fig-height: 3.5
+
+
+#FIXME WHY IS THIS PACKSGE NOT WORKING SUDDENTLY ON DEC 18th 
+# MARGINAL EFFECTS 
+plot_comparisons(m_logideo2_cross, 
+                 condition = "inbox_count", 
+                 variables = "distance",
+                 draw = F) |> ggplot() + 
+  geom_pointrange(aes(x = inbox_count, y = estimate, ymin = conf.low, ymax = conf.high ) ) + 
+  scale_x_continuous(limits = c(0, 20))+
+  scale_y_continuous(limits = c(-.5, .2)) +
+  #geom_hline(yintercept = 0, color = "grey", linetype = "dotted") + 
+  labs(title = "Marginal Effect of Ideological Distance",
+         x = "Newsletter Mentions of a Given Agency",
+       y = "Marginal Effect on Requests to that Agency")
+```
+
+
+- predictions-ideology-[n].png
+
+```{r}
+#| label: predictions-ideology
+#| fig-width: 3.3
+#| fig-height: 3.5
+
+# DISTANCE 
+values <- d |> 
+  tidyr::expand(oversight = 0, inbox_count = seq.int(0,24, 12),
+                        #alignment,
+                        distance = c(0,1,2,3,4),
+                        agency =  "DOL",
+                        chair = F, 
+                        ranking_minority	= FALSE, 
+                        prestige = FALSE, 
+                        first = FALSE,
+                        second = FALSE,
+                        third = FALSE,
+                        fourth = FALSE,
+                        fifth = FALSE, 
+                        sixth = FALSE, 
+                first_two = FALSE,
+                        
+                        Legislator_x_Agency = "DOL_2605",
+                        Year_x_Agency = "DOL_2010",
+                        Legislator =  "2065",
+                        Year =  "2010",
+                        chamber = "Senate",
+                        majority = TRUE,
+                        presidents_party = F
+                   )
+
+predicted <- predictions(m_logideo_crossR,
+                         newdata = values)
+
+# Cross-sectional predictions
+#predicted
+
+predicted |> 
+  ungroup() |> 
+  mutate(`Ideological distance` = distance,
+         inbox_count = inbox_count + distance) |> 
+  ggplot() + 
+  aes(x = inbox_count, 
+      y = estimate, # predicted, 
+      ymin = conf.low,# predicted - 1.96*std.error,
+      ymax = conf.high, #predicted + 1.96*std.error,
+      fill = `Ideological distance`,
+      color = `Ideological distance`,
+      label = `Ideological distance`,
+      ) + 
+    #geom_line(aes(y = inbox_count, x = inbox_count), color = "black") + 
+  geom_pointrange(position =  position_dodge(width = 1)  )  + 
+  ##geom_line(aes(group = `Ideological distance`)) + 
+  scale_fill_viridis_c(begin = 0, end = .6, option = "cividis") +
+  scale_color_viridis_c(begin = 0, end = .6, option = "cividis") + 
+  labs(x = "Newsletter Mentions of a Given Agency",
+       y = "Predicted Requests to that Agency") 
+```
+
+
+
+# Tables for Supplemental - With LES
+
+## Base Models
+
+```{r}
+#| label: "m_baselesREVISED"
+#| fig-cap: "m_baselesREVISED-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_baseles_crossR <-fenegbin (corr_count ~ log(inbox_count + 1)  + 
+                       lesclassic + first_two + majority + 
+                         chair + ranking_minority + prestige + 
+                      presidents_party + chamber | Year_x_Agency,
+                    cluster = "Legislator", 
+                    # family = Negative Binomial(link = "log"),
+           data = d)
+
+
+if(testing){modelsummary::modelsummary(m_baseles_cross)}
+
+coefplot(m_baseles_crossR, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_baseles_dndR <-fepois (corr_count ~ log(inbox_count + 1)  + 
+                          lesclassic + first_two + majority + 
+                         chair + ranking_minority + prestige + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_baseles_dndR)}
+
+coefplot(m_baseles_dndR, horiz = T) 
+
+# 
+# 
+# # 3
+# m_logbaseles_crossR <-fenegbin (corr_count ~ log(inbox_count + 1)  + 
+#                        lesclassic + first_two + majority + 
+#                          chair + ranking_minority + prestige + 
+#                       presidents_party + chamber | Year_x_Agency,
+#                     cluster = "Legislator", 
+#            data = d )
+# 
+# if(testing){modelsummary::modelsummary(m_logbaseles_crossR)}
+# coefplot(m_logbaseles_crossR, horiz = T) 
+# 
+# 
+# 
+# # 4
+# m_logbaseles_dndR <-fepois (corr_count ~ log(inbox_count + 1)  + 
+#                        lesclassic + first_two + majority + 
+#                          chair + ranking_minority + prestige + 
+#                       presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+#                     # family = Negative Binomial(link = "log"),
+#                     cluster = "Legislator", 
+#            data = d)
+# 
+# if(testing){modelsummary::modelsummary(m_logtotalles_dndR)}
+
+#coefplot(m_logbaseles_dndR, horiz = T) 
+
+
+```
+
+
+## Base Model Table - LES
+
+- Models: `models/models1lesREVISED.Rdata` 
+
+```{r}
+
+#| label: models1lesRevised
+
+models1Rles <- list(
+  "(1)" = m_baseles_crossR,
+  "(2)" = m_baseles_dndR
+  # "(3)" =  m_logbaseles_crossR,
+  # "(4)" = m_logbaseles_dndR
+)
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count"),
+  `(2)` =c("Count")
+)
+
+attr(rows, 'position') <- c(0, 16,17)
+
+
+# HTML
+modelsummary(models1Rles,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_baseles_dndR$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_baseles_dndR$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models1Rles, rows, cm, gm,  beta, se,
+     file = here::here("models", "models1lesREVISED.Rdata"))
+```
+
+
+## Oversight Models - LES
+
+### Oversight Models
+
+- Models: `models/models3lesREVISED.Rdata` 
+
+```{r}
+
+#| label: "m_logover2_REVISED_les"
+#| fig-cap: "m_logover2_REVISED-[1:4]_les.png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_logover_crossRles <-fenegbin (corr_count ~ oversight*log(inbox_count + 1) + 
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover_crossRles)}
+
+coefplot(m_logover_crossRles, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_logover_dndRles <-fepois (corr_count ~ oversight*log(inbox_count + 1) +
+                   lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover_dndRles)}
+
+coefplot(m_logover_dndRles, horiz = T) 
+
+
+
+# 3
+m_logover2_crossRles <-fenegbin (corr_count ~ oversight*log(inbox_count + 1)  + 
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logover2_crossRles)}
+coefplot(m_logover2_crossRles, horiz = T) 
+
+
+
+# 4
+m_logover2_dndRles <-fepois (corr_count ~ oversight*log(inbox_count + 1)  + 
+                   lesclassic + chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover2_dndRles)}
+
+coefplot(m_logover2_dndRles, horiz = T) 
+```
+
+
+
+### Oversight Model Table - LES
+
+```{r}
+#| label: models3lesREVISED
+
+models3Rles <- list(
+    "(1)" = m_logover_crossRles,
+  "(2)" = m_logover_dndRles,
+  "(3)" = m_logover2_crossRles,
+  "(4)" = m_logover2_dndRles
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") ,
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+#modelsummary leaves out the interaction
+modelsummary(models3Rles,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          ""))
+
+
+beta <- m_logover_dndRles$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_logover_dndRles$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models3Rles, rows, cm, gm,  beta, se,
+     file = here::here("models", "models3lesREVISED.Rdata"))
+
+```
+
+
+
+## Ideology Models - LES
+
+### Ideolology Models Distance and Aligned - LES
+
+- Models: `models/models2lesREVISED.Rdata` 
+
+```{r}
+#| label: "m_ideo2_lesREVISED"
+#| fig-cap: "m_ideo2_lesREVISED-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_logideo_crossRles <-fenegbin (corr_count ~ log(inbox_count + 1)*distance + 
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo_crossRles)}
+
+coefplot(m_logideo_crossRles, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_logideo_dndRles <-fepois (corr_count ~ log(inbox_count + 1)*distance + 
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo_dndRles)}
+
+coefplot(m_logideo_dndRles, horiz = T) 
+
+
+
+# 3
+m_logideo2_crossRles <-fenegbin (corr_count ~ log(inbox_count + 1)*alignment  + 
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logideo2_crossRles)}
+coefplot(m_logideo2_crossRles, horiz = T) 
+
+
+
+# 4
+m_logideo2_dndRles <-fepois (corr_count ~ log(inbox_count + 1)*alignment  + 
+                   lesclassic + chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo2_dndRles)}
+
+coefplot(m_logideo2_dndRles, horiz = T) 
+
+```
+
+### Ideolology Models Distance and Aligned Table - LES
+
+```{r}
+#| label: models2lesREVISED
+
+# models2R <- list(
+#     "(1)" = m_logideo_crossR,
+#   "(2)" = m_logideo_dndR,
+#   "(3)" = m_logideo2_crossR,
+#   "(4)" = m_logideo2_dndR
+# )
+
+#removed diff in diff models
+models2Rles <- list(
+    "(1)" = m_logideo2_crossRles,
+  "(2)" = m_logideo_crossRles
+)
+
+# rows <- tibble(
+#   term = c("Dependent variable"),
+#   `(1)` = c("Count") ,
+#   `(2)` = c("Count") ,
+#   `(3)` = c("Count") ,
+#   `(4)` = c("Count") 
+# )
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") 
+)
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(models2Rles,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+# beta <- m_logideo_dndR$coefficients %>%
+#   round(3) %>% 
+#   as_tibble(rownames = "beta") %>% 
+#   pivot_wider(names_from = beta)
+
+# se <- m_logideo_dndR$se %>%
+#   round(3) %>% as_tibble(rownames = "se") %>%
+#   pivot_wider(names_from = se)
+
+save(models2Rles, rows, cm, gm,  beta, se,
+     file = here::here("models", "models2lesREVISED.Rdata"))
+```
+
+
+
+
+# Proportions Tables for Paper
+
+I am first creating tables that match those used in the paper, other than being for proportions rather than counts. Then we can select an "optimal model" to display in the body of the paper and move the others to the appendix/supplemental.
+
+## Base Models - Percent
+
+### Calculate Percentages (x100)
+
+```{r}
+
+d %<>%
+  mutate(
+    inbox_percent = (inbox_count / inbox_total) * 100,
+    corr_percent  = (corr_count  / corr_total) * 100
+  )
+
+```
+
+
+```{r}
+#| label: "m_basepercREVISED"
+#| fig-cap: "m_basepercREVISED-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_baseperc_crossR <-fenegbin (corr_percent ~ inbox_percent
+                        | Year_x_Agency,
+                    cluster = "Legislator", 
+                    # family = Negative Binomial(link = "log"),
+           data = d)
+
+
+if(testing){modelsummary::modelsummary(m_baseperc_cross)}
+
+coefplot(m_baseperc_crossR, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_baseperc_dndR <-fepois (corr_percent ~ inbox_percent   
+                           | Year_x_Agency + Legislator_x_Agency, 
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_baseperc_dndR)}
+
+coefplot(m_baseperc_dndR, horiz = T) 
+
+# 
+# 
+# # 3
+# m_logbaseprop_crossR <-fenegbin (corr_percent ~ inbox_percent  + 
+#                        lesclassic + first_two + majority + 
+#                          chair + ranking_minority + prestige + 
+#                       presidents_party + chamber | Year_x_Agency,
+#                     cluster = "Legislator", 
+#            data = d )
+# 
+# if(testing){modelsummary::modelsummary(m_logbaseprop_crossR)}
+# coefplot(m_logbaseprop_crossR, horiz = T) 
+# 
+# 
+# 
+# # 4
+# m_logbaseprop_dndR <-fepois (corr_percent ~ inbox_percent  + 
+#                        lesclassic + first_two + majority + 
+#                          chair + ranking_minority + prestige + 
+#                       presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+#                     # family = Negative Binomial(link = "log"),
+#                     cluster = "Legislator", 
+#            data = d)
+
+# if(testing){modelsummary::modelsummary(m_logtotalprop_dndR)}
+
+# coefplot(m_logbaseprop_dndR, horiz = T) 
+```
+
+## Base Model Table - Percent
+
+
+```{r}
+
+
+#| label: models1percRevised
+
+models1Rperc <- list(
+  "(1)" = m_baseperc_crossR,
+  "(2)" = m_baseperc_dndR
+ # "(3)" =  m_logbaseperc_crossR,
+#  "(4)" = m_logbaseperc_dndR
+)
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Percent"),
+  `(2)` =c("Percent")
+
+)
+
+attr(rows, 'position') <- c(0, 16,17)
+
+
+# HTML
+modelsummary(models1Rperc,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_baseperc_dndR$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_baseperc_dndR$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models1Rperc, rows, cm, gm,  beta, se,
+     file = here::here("models", "models1percREVISED.Rdata"))
+
+```
+
+
+## Oversight Models - Percent
+
+### Oversight Models
+
+- Models: `models/models3percREVISED.Rdata` 
+
+```{r}
+
+#| label: "m_logover2_REVISED_perc"
+#| fig-cap: "m_logover2_REVISED-[1:4]_perc.png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1" 
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_logover_crossRperc <-fenegbin (corr_percent ~ oversight*inbox_percent 
+                    | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover_crossRperc)}
+
+coefplot(m_logover_crossRperc, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_logover_dndRperc <-fepois (corr_percent ~ oversight*inbox_percent
+                             | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover_dndRperc)}
+
+coefplot(m_logover_dndRperc, horiz = T) 
+
+
+
+# 3
+m_logover2_crossRperc <-fenegbin (corr_percent ~ oversight*inbox_percent  
+                                  | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logover2_crossRperc)}
+coefplot(m_logover2_crossRperc, horiz = T) 
+
+
+
+# 4
+m_logover2_dndRperc <-fepois (corr_percent ~ oversight*inbox_percent  
+                              | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover2_dndRperc)}
+
+coefplot(m_logover2_dndRperc, horiz = T) 
+```
+
+
+### Oversight Table - Percent
+
+```{r}
+#| label: models3percREVISED
+
+models3Rperc <- list(
+    "(1)" = m_logover_crossRperc,
+  "(2)" = m_logover_dndRperc#,
+  # "(3)" = m_logover2_crossRperc,
+  # "(4)" = m_logover2_dndRperc
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Percent") ,
+  `(2)` = c("Percent") #,
+  # `(3)` = c("Count") ,
+  # `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+#modelsummary leaves out the interaction
+modelsummary(models3Rperc,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          ""))
+
+
+beta <- m_logover_dndRperc$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_logover_dndRperc$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models3Rperc, rows, cm, gm,  beta, se,
+     file = here::here("models", "models3percREVISED.Rdata"))
+
+```
+
+
+
+## Ideology Models - Percent
+
+
+```{r d_ideology_perc}
+
+# drop NA for ideology and put them in a new data set
+  
+d_ideology_perc <- d %>%
+  filter(!is.na(ideology)) %>%
+  mutate(
+    inbox_percent = (inbox_count / inbox_total) * 100,
+    corr_percent  = (corr_count  / corr_total) * 100
+  )
+
+save(d_ideology_perc, file = here::here("data", "corr_ideology_perc.Rdata"))
+
+```
+
+
+### Ideolology Models Distance and Aligned - Percent
+
+- Models: `models/models2percREVISED.Rdata` 
+
+```{r}
+#| label: "m_ideo2_percREVISED"
+#| fig-cap: "m_ideo2_percREVISED-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_logideo_crossRperc <-fenegbin (corr_percent ~ inbox_percent*distance 
+                                 | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d_ideology_perc)
+
+if(testing){modelsummary::modelsummary(m_logideo_crossRperc)}
+
+coefplot(m_logideo_crossRperc, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_logideo_dndRperc <-fepois (corr_percent ~ inbox_percent*distance 
+                             | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d_ideology_perc)
+
+if(testing){modelsummary::modelsummary(m_logideo_dndRperc)}
+
+coefplot(m_logideo_dndRperc, horiz = T) 
+
+
+
+# 3
+m_logideo2_crossRperc <-fenegbin (corr_percent ~ inbox_percent*alignment 
+                                  | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d_ideology_perc)
+
+if(testing){modelsummary::modelsummary(m_logideo2_crossRperc)}
+coefplot(m_logideo2_crossRperc, horiz = T) 
+
+
+
+# 4
+m_logideo2_dndRperc <-fepois (corr_percent ~ inbox_percent*alignment  
+                              | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d_ideology_perc)
+
+if(testing){modelsummary::modelsummary(m_logideo2_dndRperc)}
+
+coefplot(m_logideo2_dndRperc, horiz = T) 
+
+```
+
+### Ideology Models Distance and Aligned Table - Percent
+
+```{r}
+#| label: models2percREVISED
+
+# models2R <- list(
+#     "(1)" = m_logideo_crossR,
+#   "(2)" = m_logideo_dndR,
+#   "(3)" = m_logideo2_crossR,
+#   "(4)" = m_logideo2_dndR
+# )
+
+#removed diff in diff models
+models2Rperc <- list(
+    "(1)" = m_logideo2_crossRperc,
+  "(2)" = m_logideo_crossRperc
+)
+
+# rows <- tibble(
+#   term = c("Dependent variable"),
+#   `(1)` = c("Count") ,
+#   `(2)` = c("Count") ,
+#   `(3)` = c("Count") ,
+#   `(4)` = c("Count") 
+# )
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Percent") ,
+  `(2)` = c("Percent") 
+)
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(models2Rperc,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+# beta <- m_logideo_dndR$coefficients %>%
+#   round(3) %>% 
+#   as_tibble(rownames = "beta") %>% 
+#   pivot_wider(names_from = beta)
+
+# se <- m_logideo_dndR$se %>%
+#   round(3) %>% as_tibble(rownames = "se") %>%
+#   pivot_wider(names_from = se)
+
+save(models2Rperc, rows, cm, gm,  beta, se,
+     file = here::here("models", "models2percREVISED.Rdata"))
+```
+
+# Tables for Supplemental - Percent, With LES
+
+## Base Models - Percent
+
+```{r}
+#| label: "m_basepercREVISEDles"
+#| fig-cap: "m_basepercREVISEDles-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_baseperc_crossRles <-fenegbin(corr_percent ~ inbox_percent +
+                                   lesclassic | Year_x_Agency,
+                    cluster = "Legislator", 
+                    # family = Negative Binomial(link = "log"),
+           data = d)
+
+
+if(testing){modelsummary::modelsummary(m_baseperc_crossles)}
+
+coefplot(m_baseperc_crossRles, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_baseperc_dndRles <-fepois (corr_percent ~ inbox_percent +
+                                  lesclassic | Year_x_Agency + Legislator_x_Agency, 
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_baseperc_dndRles)}
+
+coefplot(m_baseperc_dndRles, horiz = T) 
+
+# 
+# 
+# # 3
+# m_logbaseprop_crossR <-fenegbin (corr_percent ~ inbox_percent  + 
+#                        lesclassic + first_two + majority + 
+#                          chair + ranking_minority + prestige + 
+#                       presidents_party + chamber | Year_x_Agency,
+#                     cluster = "Legislator", 
+#            data = d )
+# 
+# if(testing){modelsummary::modelsummary(m_logbaseprop_crossR)}
+# coefplot(m_logbaseprop_crossR, horiz = T) 
+# 
+# 
+# 
+# # 4
+# m_logbaseprop_dndR <-fepois (corr_percent ~ inbox_percent  + 
+#                        lesclassic + first_two + majority + 
+#                          chair + ranking_minority + prestige + 
+#                       presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+#                     # family = Negative Binomial(link = "log"),
+#                     cluster = "Legislator", 
+#            data = d)
+
+# if(testing){modelsummary::modelsummary(m_logtotalprop_dndR)}
+
+# coefplot(m_logbaseprop_dndR, horiz = T) 
+```
+
+## Base Model Table - Percent + LES
+
+```{r}
+
+
+#| label: models1percRevisedles
+
+models1Rpercles <- list(
+  "(1)" = m_baseperc_crossRles,
+  "(2)" = m_baseperc_dndRles
+ # "(3)" =  m_logbaseperc_crossR,
+#  "(4)" = m_logbaseperc_dndR
+)
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Percent"),
+  `(2)` =c("Percent")
+
+)
+
+attr(rows, 'position') <- c(0, 16,17)
+
+
+# HTML
+modelsummary(models1Rpercles,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+beta <- m_baseperc_dndRles$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_baseperc_dndRles$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models1Rpercles, rows, cm, gm,  beta, se,
+     file = here::here("models", "models1percREVISEDles.Rdata"))
+
+```
+
+
+## Percent - Oversight with LES
+
+```{r}
+
+#| label: "m_logover2_REVISED_perc_les"
+#| fig-cap: "m_logover2_REVISED-[1:4]_perc_les.png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1" 
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_logover_crossRpercles <-fenegbin (corr_percent ~ oversight*inbox_percent + 
+                    lesclassic | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover_crossRpercles)}
+
+coefplot(m_logover_crossRpercles, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_logover_dndRpercles <-fepois (corr_percent ~ oversight*inbox_percent +
+                   lesclassic | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover_dndRpercles)}
+
+coefplot(m_logover_dndRpercles, horiz = T) 
+
+
+
+# 3
+m_logover2_crossRpercles <-fenegbin (corr_percent ~ oversight*inbox_percent  + 
+                    lesclassic | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+if(testing){modelsummary::modelsummary(m_logover2_crossRpercles)}
+coefplot(m_logover2_crossRpercles, horiz = T) 
+
+
+
+# 4
+m_logover2_dndRpercles <-fepois (corr_percent ~ oversight*inbox_percent  + 
+                   lesclassic | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover2_dndRpercles)}
+
+coefplot(m_logover2_dndRpercles, horiz = T) 
+```
+
+
+## Oversight Table - Percent
+
+```{r}
+#| label: models3percREVISEDles
+
+models3Rpercles <- list(
+    "(1)" = m_logover_crossRpercles,
+  "(2)" = m_logover_dndRpercles#,
+  # "(3)" = m_logover2_crossRperc,
+  # "(4)" = m_logover2_dndRperc
+)
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Percent") ,
+  `(2)` = c("Percent") #,
+  # `(3)` = c("Count") ,
+  # `(4)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+#modelsummary leaves out the interaction
+modelsummary(models3Rpercles,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          ""))
+
+
+beta <- m_logover_dndRpercles$coefficients %>%
+  round(3) %>% 
+  as_tibble(rownames = "beta") %>% 
+  pivot_wider(names_from = beta)
+
+se <- m_logover_dndRpercles$se %>%
+  round(3) %>% as_tibble(rownames = "se") %>%
+  pivot_wider(names_from = se)
+
+save(models3Rpercles, rows, cm, gm,  beta, se,
+     file = here::here("models", "models3percREVISEDles.Rdata"))
+
+```
+
+
+## Ideology Table - Percent
+
+```{r}
+#| label: "m_ideo2_percREVISEDles"
+#| fig-cap: "m_ideo2_percREVISEDles-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# Model 1 
+# cross-sectional 
+m_logideo_crossRpercles <-fenegbin (corr_percent ~ inbox_percent*distance + 
+                    lesclassic | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d_ideology_perc)
+
+if(testing){modelsummary::modelsummary(m_logideo_crossRpercles)}
+
+coefplot(m_logideo_crossRpercles, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_logideo_dndRpercles <-fepois (corr_percent ~ inbox_percent*distance + 
+                    lesclassic | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d_ideology_perc)
+
+if(testing){modelsummary::modelsummary(m_logideo_dndRpercles)}
+
+coefplot(m_logideo_dndRpercles, horiz = T) 
+
+
+
+# 3
+m_logideo2_crossRpercles <-fenegbin (corr_percent ~ inbox_percent*alignment  + 
+                    lesclassic | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d_ideology_perc)
+
+if(testing){modelsummary::modelsummary(m_logideo2_crossRpercles)}
+coefplot(m_logideo2_crossRpercles, horiz = T) 
+
+
+
+# 4
+m_logideo2_dndRpercles <-fepois (corr_percent ~ inbox_percent*alignment  + 
+                   lesclassic | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d_ideology_perc)
+
+if(testing){modelsummary::modelsummary(m_logideo2_dndRpercles)}
+
+coefplot(m_logideo2_dndRpercles, horiz = T) 
+
+```
+
+### Ideology Models Distance and Aligned Table - Percent
+
+```{r}
+#| label: models2percREVISEDles
+
+
+
+#removed diff in diff models
+models2Rpercles <- list(
+    "(1)" = m_logideo2_crossRpercles,
+  "(2)" = m_logideo_crossRpercles
+)
+
+# rows <- tibble(
+#   term = c("Dependent variable"),
+#   `(1)` = c("Count") ,
+#   `(2)` = c("Count") ,
+#   `(3)` = c("Count") ,
+#   `(4)` = c("Count") 
+# )
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Percent") ,
+  `(2)` = c("Percent") 
+)
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(models2Rpercles,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+# beta <- m_logideo_dndR$coefficients %>%
+#   round(3) %>% 
+#   as_tibble(rownames = "beta") %>% 
+#   pivot_wider(names_from = beta)
+
+# se <- m_logideo_dndR$se %>%
+#   round(3) %>% as_tibble(rownames = "se") %>%
+#   pivot_wider(names_from = se)
+
+save(models2Rpercles, rows, cm, gm,  beta, se,
+     file = here::here("models", "models2percREVISEDles.Rdata"))
+```
+
+
+# Revised Paper Tables (Combined)
+
+
+Make sure fig label and 
+
+```{r}
+#| label: "m_ideooversightREVISED"
+#| fig-cap: "m_ideooversightREVISED-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# logged base models
+
+
+
+
+
+
+#logged oversight models
+
+m_over_crossR <-fenegbin (corr_count ~ oversight*inbox_count + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_over_crossR)}
+
+coefplot(m_over_crossR, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_over_dndR <-fepois (corr_count ~ oversight*inbox_count +
+                   chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_over_dndR)}
+
+coefplot(m_over_dndR, horiz = T) 
+
+
+
+# 3
+m_logover_crossR <-fenegbin (corr_count ~ oversight*log(inbox_count + 1)  + 
+                     chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                     presidents_party + 
+                      chamber | Year_x_Agency, # missing oversight data for senate is causing chamber to be dropped 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+
+
+if(testing){modelsummary::modelsummary(m_logover_crossR)}
+coefplot(m_logover_crossR, horiz = T) 
+
+
+
+# 4
+m_logover_dndR <-fepois (corr_count ~ oversight*log(inbox_count + 1)  + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logover_dndR)}
+
+coefplot(m_logover_dndR, horiz = T) 
+
+# Add ideology
+
+
+# cross-sectional 
+m_logideo_crossR <-fenegbin (corr_count ~ log(inbox_count + 1)*distance + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo_crossR)}
+
+coefplot(m_logideo_crossR, horiz = T, drop = "(Intercept)") 
+
+
+
+# logged ideology model
+m_logideo_dndR <-fepois (corr_count ~ log(inbox_count + 1)*distance + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_logideo_dndR)}
+
+coefplot(m_logideo_dndR, horiz = T) 
+
+
+
+# remove collapsed aligned measure from table
+
+# m_logideo2_crossR <-fenegbin (corr_count ~ log(inbox_count + 1)*alignment  + 
+#                     chair + ranking_minority + prestige +
+#                     first_two + #first + second + third + fourth + fifth + sixth +
+#                     majority + 
+#                       presidents_party + chamber | Year_x_Agency, 
+#                     # family = Negative Binomial(link = "log"),
+#                     cluster = "Legislator", 
+#            data = d )
+# 
+# if(testing){modelsummary::modelsummary(m_logideo2_crossR)}
+# coefplot(m_logideo2_crossR, horiz = T) 
+# 
+# 
+# 
+# 
+# m_logideo2_dndR <-fepois (corr_count ~ log(inbox_count + 1)*alignment  + 
+#                    chair + ranking_minority + prestige +
+#                    first_two + #first + second + third + fourth + fifth + sixth +
+#                    majority + 
+#                       presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+#                     # family = Negative Binomial(link = "log"),
+#                     cluster = "Legislator", 
+#            data = d)
+# 
+# if(testing){modelsummary::modelsummary(m_logideo2_dndR)}
+# 
+# coefplot(m_logideo2_dndR, horiz = T) 
+
+
+
+
+# make the table
+
+
+
+```
+
+
+```{r}
+#| label: modelsideooversightREVISED
+
+# models2R <- list(
+#     "(1)" = m_logideo_crossR,
+#   "(2)" = m_logideo_dndR,
+#   "(3)" = m_logideo2_crossR,
+#   "(4)" = m_logideo2_dndR
+# )
+
+#removed diff in diff models
+models_logbase <- list(
+  "(1)" = m_logbase_crossR,
+  "(2)" = m_logbase_dndR
+)
+
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") 
+)
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# beta <- m_logideo_dndR$coefficients %>%
+#   round(3) %>% 
+#   as_tibble(rownames = "beta") %>% 
+#   pivot_wider(names_from = beta)
+
+# se <- m_logideo_dndR$se %>%
+#   round(3) %>% as_tibble(rownames = "se") %>%
+#   pivot_wider(names_from = se)
+
+save(models_logbase, rows, cm, gm,  
+     file = here::here("models", "models_logbase.Rdata"))
+
+# APPENDIX 
+
+# models2R <- list(
+#     "(1)" = m_logideo_crossR,
+#   "(2)" = m_logideo_dndR,
+#   "(3)" = m_logideo2_crossR,
+#   "(4)" = m_logideo2_dndR
+# )
+
+#removed diff in diff models
+modelsideooversightR <- list(
+  "(1)" = m_logbase_crossR,
+  "(2)" = m_logbase_dndR,
+  "(3)" = m_logover_crossR,
+  "(4)" = m_logover_dndR,
+  "(5)" = m_logideo_crossR #last dnd model removed due to missing main effect for ideological distance
+  #"(6)" = m_logideo_dndR
+)
+
+# rows <- tibble(
+#   term = c("Dependent variable"),
+#   `(1)` = c("Count") ,
+#   `(2)` = c("Count") ,
+#   `(3)` = c("Count") ,
+#   `(4)` = c("Count") 
+# )
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") ,
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") ,
+  `(5)` = c("Count") #,
+  #`(6)` = c("Count") 
+)
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(modelsideooversightR,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+# beta <- m_logideo_dndR$coefficients %>%
+#   round(3) %>% 
+#   as_tibble(rownames = "beta") %>% 
+#   pivot_wider(names_from = beta)
+
+# se <- m_logideo_dndR$se %>%
+#   round(3) %>% as_tibble(rownames = "se") %>%
+#   pivot_wider(names_from = se)
+
+save(modelsideooversightR, rows, cm, gm,  beta, se,
+     file = here::here("models", "modelsideooversightR.Rdata"))
+```
+
+
+
+# Combine all three percent tables
+
+This is the problem
+
+```{r}
+#| label: "modelsideooversightREVISEDperc-fig"
+#| fig-cap: "modelsideooversightREVISEDperc-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1" 
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+# BASE PERCENT MODELS
+
+m_percent_base_cross <-fepois(corr_percent ~ inbox_percent | Year_x_Agency,
+                    cluster = "Legislator", 
+                    #family = "binomial",
+           data = d)
+
+m_percent_base_cross <-fepois(corr_percent ~ inbox_percent | Year_x_Agency,
+                    cluster = "Legislator", 
+                    #family = "binomial",
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_base_cross)}
+
+#coefplot(m_percent_base_cross, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_percent_base_dnd <-feglm(corr_percent ~ inbox_percent  | Year_x_Agency + Legislator_x_Agency,
+                    # family = "binomial",
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_percent_base_dnd)}
+
+#coefplot(m_percent_base_dnd, horiz = T) 
+
+
+
+# OVERSIGHT 
+# cross-sectional 
+m_over_crossRperc <-feglm (corr_percent ~ oversight*inbox_percent 
+                    | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_over_crossRperc)}
+
+
+
+# Model 2
+m_over_dndRperc <-feglm (corr_percent ~ oversight*inbox_percent
+                             | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_over_dndRperc)}
+
+
+
+
+# IDEOLOGY
+# cross-sectional 
+m_ideo_crossRperc <-feglm (corr_percent ~ inbox_percent*distance 
+                                 | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d_ideology_perc) #FIXME DEVIN CHANGED THIS BECAUSE THIS WAS NOT FOUND d_ideology_perc)
+
+if(testing){modelsummary::modelsummary(m_ideo_crossRperc)}
+
+coefplot(m_ideo_crossRperc, horiz = T, drop = "(Intercept)") 
+
+
+
+# Model 2
+m_ideo_dndRperc <-feglm (corr_percent ~ inbox_percent*distance 
+                             | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d_ideology_perc) #FIXME DEVIN CHANGED THIS BECAUSE THIS WAS NOT FOUND d_ideology_perc)
+
+if(testing){modelsummary::modelsummary(m_ideo_dndRperc)}
+
+coefplot(m_ideo_dndRperc, horiz = T) 
+
+
+
+```
+
+
+
+```{r}
+#| label: modelsideooversightREVISEDperc-tab
+
+
+#removed diff in diff models
+modelsideooversightRperc <- list(
+  "(1)" =  m_percent_base_cross,
+  "(2)" =  m_percent_base_dnd,
+  "(3)" = m_over_crossRperc,
+  "(4)" = m_over_dndRperc,
+  "(5)" = m_ideo_crossRperc,
+  "(6)" = m_ideo_dndRperc
+)
+
+# rows <- tibble(
+#   term = c("Dependent variable"),
+#   `(1)` = c("Count") ,
+#   `(2)` = c("Count") ,
+#   `(3)` = c("Count") ,
+#   `(4)` = c("Count") 
+# )
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Percent") ,
+  `(2)` = c("Percent") ,
+  `(3)` = c("Percent") ,
+  `(4)` = c("Percent") ,
+  `(5)` = c("Percent") ,
+  `(6)` = c("Percent")
+
+)
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(modelsideooversightRperc,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+# beta <- m_logideo_dndR$coefficients %>%
+#   round(3) %>% 
+#   as_tibble(rownames = "beta") %>% 
+#   pivot_wider(names_from = beta)
+
+# se <- m_logideo_dndR$se %>%
+#   round(3) %>% as_tibble(rownames = "se") %>%
+#   pivot_wider(names_from = se)
+
+save(modelsideooversightRperc, rows, cm, gm,  beta, se,
+     file = here::here("models", "modelsideooversight_perc.Rdata"))
+```
+
+
+
+# New Supplemental Tables
+
+## 6 Models with LES (Table 1 from paper, but with LES)
+
+### Models with LES
+
+```{r}
+
+
+m_logbase_crossRLES <-fenegbin (corr_count ~ log(inbox_count + 1)  + 
+                       lesclassic + first_two + majority + 
+                         chair + ranking_minority + prestige + 
+                      presidents_party + chamber | Year_x_Agency,
+                    cluster = "Legislator", 
+           data = d )
+
+
+m_logbase_dndRLES <-fepois (corr_count ~ log(inbox_count + 1)  + 
+                          lesclassic + first_two + majority + 
+                         chair + ranking_minority + prestige + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+
+m_logover_crossRLES <-fenegbin (corr_count ~ oversight*log(inbox_count + 1)  + 
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+
+m_logover_dndRLES <-fepois (corr_count ~ oversight*log(inbox_count + 1)  + 
+                   lesclassic + chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+
+m_logideo_crossRLES <-fenegbin (corr_count ~ log(inbox_count + 1)*distance + 
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+
+m_logideo_dndRLES <-fepois (corr_count ~ log(inbox_count + 1)*distance + 
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+
+```
+
+### Plot with LES models (6)
+
+```{r}
+
+
+#removed diff in diff models
+modelsideooversightRLES <- list(
+  "(1)" = m_logbase_crossRLES,
+  "(2)" = m_logbase_dndRLES,
+  "(3)" = m_logover_crossRLES,
+  "(4)" = m_logover_dndRLES,
+  "(5)" = m_logideo_crossRLES,
+  "(6)" = m_logideo_dndRLES
+)
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") ,
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") ,
+  `(5)` = c("Count") ,
+  `(6)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(modelsideooversightRLES,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+
+save(modelsideooversightRLES, rows, cm, gm,  beta, se,
+     file = here::here("models", "modelsideooversightRLES.Rdata"))
+
+```
+
+
+## 6 Models with LES (Table 2 from paper, but with LES)
+
+### Percent Models with LES
+
+#PERCENT MODELS with LES
+
+```{r}
+m_percent_base_crossLES <-fepois(corr_percent ~ inbox_percent + lesclassic| Year_x_Agency,
+                    cluster = "Legislator", 
+                    #family = "binomial",
+           data = d)
+
+
+# Model 2
+m_percent_base_dndLES <-fepois(corr_percent ~ inbox_percent + lesclassic  | Year_x_Agency + Legislator_x_Agency,
+                    # family = "binomial",
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+
+
+
+# OVERSIGHT 
+# cross-sectional 
+m_over_crossRpercLES <-fepois (corr_percent ~ oversight*inbox_percent + lesclassic 
+                    | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+if(testing){modelsummary::modelsummary(m_over_crossRperc)}
+
+
+
+# Model 2
+m_over_dndRpercLES <-fepois (corr_percent ~ oversight*inbox_percent + lesclassic
+                             | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+
+# IDEOLOGY
+# cross-sectional 
+m_ideo_crossRpercLES <-fepois (corr_percent ~ inbox_percent*distance + lesclassic 
+                                 | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d_ideology_perc) 
+
+
+
+# Model 2
+m_ideo_dndRpercLES <-fepois (corr_percent ~ inbox_percent*distance + lesclassic 
+                             | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d_ideology_perc) 
+
+
+```
+
+
+```{r}
+
+
+modelsideooversightRpercLES <- list(
+  "(1)" =  m_percent_base_crossLES,
+  "(2)" =  m_percent_base_dndLES,
+  "(3)" = m_over_crossRpercLES,
+  "(4)" = m_over_dndRpercLES,
+  "(5)" = m_ideo_crossRpercLES,
+  "(6)" = m_ideo_dndRpercLES
+)
+
+
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Percent") ,
+  `(2)` = c("Percent") ,
+  `(3)` = c("Percent") ,
+  `(4)` = c("Percent") ,
+  `(5)` = c("Percent") ,
+  `(6)` = c("Percent")
+
+)
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+modelsummary(modelsideooversightRpercLES,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+
+save(modelsideooversightRpercLES, rows, cm, gm,  beta, se,
+     file = here::here("models", "modelsideooversight_percLES.Rdata"))
+
+```
+
+
+
+## Model with Ideological Alignment (Rather than Distance)
+
+### Models
+
+```{r}
+
+
+m_logideo_crossRalign <-fenegbin (corr_count ~ log(inbox_count + 1)*alignment
+                                  + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+
+m_logideo_dndRalign <-fepois (corr_count ~ log(inbox_count + 1)*alignment
+                     + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+
+
+
+```
+
+
+
+### Table
+
+```{r}
+
+
+#removed diff in diff models
+modelsideooversightRalign <- list(
+  "(1)" = m_logideo_crossRalign,
+  "(2)" = m_logideo_dndRalign
+)
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(modelsideooversightRalign,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+
+save(modelsideooversightRalign, rows, cm, gm,  beta, se,
+     file = here::here("models", "modelsideooversightRalign.Rdata"))
+
+
+
+```
+
+
+## Unlogged 6-Model
+
+
+```{r}
+
+
+m_base_crossR <-fenegbin (corr_count ~ inbox_count  + 
+                       first_two + majority + 
+                         chair + ranking_minority + prestige + 
+                      presidents_party + chamber | Year_x_Agency,
+                    cluster = "Legislator", 
+           data = d )
+
+
+m_base_dndR <-fepois (corr_count ~ inbox_count  + 
+                        first_two + majority + 
+                         chair + ranking_minority + prestige + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+
+m_over_crossR <-fenegbin (corr_count ~ oversight*inbox_count  + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  +
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+
+m_over_dndR <-fepois (corr_count ~ oversight*inbox_count  + 
+                   chair + ranking_minority + prestige +
+                   first_two + #first + second + third + fourth + fifth + sixth +
+                   majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+
+m_ideo_crossR <-fenegbin (corr_count ~ inbox_count*distance + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d)
+
+
+m_ideo_dndR <-fepois (corr_count ~ inbox_count*distance + 
+                    chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority + 
+                      presidents_party + chamber | Year_x_Agency + Legislator_x_Agency,
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator",
+                    # ALT vcov = hetero ~ ssc(cluster.adj = TRUE),
+           data = d)
+
+
+
+```
+
+
+### Unlogged Table
+
+
+```{r}
+
+#removed diff in diff models
+modelsideooversightRunlog<- list(
+  "(1)" = m_base_crossR,
+  "(2)" = m_base_dndR,
+  "(3)" = m_over_crossR,
+  "(4)" = m_over_dndR,
+  "(5)" = m_ideo_crossR,
+  "(6)" = m_ideo_dndR
+)
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count") ,
+  `(2)` = c("Count") ,
+  `(3)` = c("Count") ,
+  `(4)` = c("Count") ,
+  `(5)` = c("Count") ,
+  `(6)` = c("Count") 
+)
+
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(modelsideooversightRunlog,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+
+save(modelsideooversightRunlog, rows, cm, gm,  beta, se,
+     file = here::here("models", "modelsideooversightRunlog.Rdata"))
+
+```
+
+# Total Letter Count, agency mentions, contacts, per Year
+
+```{r}
+
+yearly_table <- d %>%
+  group_by(year) %>%
+  summarise(
+    total_inbox_count     = sum(inbox_total, na.rm = TRUE),
+    total_agency_mentions = sum(inbox_count, na.rm = TRUE),
+    total_agency_contacts = sum(corr_count, na.rm = TRUE)
+  ) %>%
+  arrange(year) %>%
+  rename(
+    Year = year,
+    `Total Newsletters`      = total_inbox_count,
+    `Total Agency Mentions`         = total_agency_mentions,
+    `Total Agency Contacts`         = total_agency_contacts
+  )
+
+yearly_table
+
+
+inbox_by_year <- d |> 
+  distinct(icpsr, year, inbox_total) |> 
+  group_by(year) |> 
+  summarise(total_inbox_count = sum(inbox_total, na.rm = TRUE))
+
+yearly_table <- d %>%
+  group_by(year) %>%
+  summarise(
+    total_agency_mentions = sum(inbox_count, na.rm = TRUE),
+    total_agency_contacts = sum(corr_count, na.rm = TRUE)
+  ) %>%
+  left_join(inbox_by_year, by = "year") %>%
+  arrange(year) %>%
+  select(year, total_inbox_count, total_agency_mentions, total_agency_contacts) %>%
+  rename(
+    Year = year,
+    `Total Newsletters`     = total_inbox_count,
+    `Total Agency Mentions` = total_agency_mentions,
+    `Total Agency Contacts` = total_agency_contacts
+  )
+
+yearly_table
+
+
+save(
+  yearly_table,
+  file = here::here("docs", "figs", "yearly_inbox_agency_table.Rdata")
+)
+
+```
+
+
+# Data Sources and Availability Table
+
+```{r}
+
+#Agency | Newsletter Mentions | Contacts | Oversight Data | Ideology Data
+
+#list of agencies
+
+
+d$main_agency_acronym
+
+agency_avail_table <- d %>%
+  group_by(main_agency_acronym) %>%
+  summarise(
+    corr_count_sum  = sum(corr_count, na.rm = TRUE),
+    inbox_count_sum = sum(inbox_count, na.rm = TRUE),
+    oversight_check = ifelse(any(!is.na(oversight)), "X", ""),
+    ideo_check      = ifelse(any(!is.na(ideology)), "X", "")
+  )
+  
+agency_avail_table
+
+saveRDS(agency_avail_table, here::here("docs", "figs", "agency_avail_table.rds"))
+
+```
+
+# Models with Party
+
+
+Make sure fig label and 
+
+```{r}
+#| label: "m_ideooversightREVISED_wparty"
+#| fig-cap: "m_ideooversightREVISED_wparty-[1:4].png"
+#| layout-ncol: 2
+#| fig-height: 5.5
+#| fig-subcap: 
+#|   - "1"
+#|   - "2"
+#|   - "3"
+#|   - "4"
+#| out-width: "100%"
+#| fig-show: "hold"
+
+
+
+# create variable for Republican
+
+d %<>%
+  mutate(Republican = case_when(
+    party == "(D)" ~ 0,
+    party == "(I)" ~ 0,
+    party == "(R)" ~ 1
+  ))
+
+
+
+m_logbase_crossRLES_wparty <-fenegbin (corr_count ~ Republican*log(inbox_count + 1)  + 
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  + 
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+
+m_logover_crossRLES_wparty <-fenegbin (corr_count ~ Republican*log(inbox_count + 1)  + 
+                                          oversight*log(inbox_count + 1) +
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  + 
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+
+m_logideo_crossRLES_wparty <-fenegbin (corr_count ~ Republican*log(inbox_count + 1)  + 
+                                         distance*log(inbox_count + 1) +
+                    lesclassic + chair + ranking_minority + prestige +
+                    first_two + #first + second + third + fourth + fifth + sixth +
+                    majority  + 
+                      presidents_party + chamber | Year_x_Agency, 
+                    # family = Negative Binomial(link = "log"),
+                    cluster = "Legislator", 
+           data = d )
+
+
+```
+
+
+```{r}
+#| label: modelsideooversightREVISED_wparty
+
+
+#removed diff in diff models
+modelsideooversightRLES_wparty <- list(
+  "(1)" = m_logbase_crossRLES_wparty,
+  "(2)" = m_logover_crossRLES_wparty,
+  "(3)" = m_logideo_crossRLES_wparty
+)
+
+rows <- tibble(
+  term = c("Dependent variable"),
+  `(1)` = c("Count"),
+  `(2)` = c("Count"),
+  `(3)` = c("Count")
+)
+
+
+attr(rows, 'position') <- c(0, 35,36)
+
+
+# HTML
+modelsummary(modelsideooversightRLES_wparty,
+             notes = list("Robust standard errors in parentheses, clustered by legislator.",
+                          "")) 
+
+
+save(modelsideooversightRLES_wparty, rows, cm, gm,  beta, se,
+     file = here::here("models", "modelsideooversightRLES_wparty.Rdata"))
+
+
+
+```
+
+
+
+# geom density plot
+
+
+```{r}
+
+# 1. Distribution of member ideology
+p1 <- d |> distinct(icpsr, nominate_dim1) |>
+  ggplot(aes(x = nominate_dim1)) +
+  geom_density() +
+  labs(x = "Member Ideology (DW-NOMINATE)", y = "Density", title = "Members in Sample") +
+  theme_minimal() +
+  theme(plot.title = element_text(size = 10))
+
+# 2. Requests by member ideology (weighted by corr_count)
+p2 <- d |>
+  ggplot(aes(x = nominate_dim1, weight = corr_count)) +
+  geom_density() +
+  labs(x = "Member Ideology", y = "Density", title = "Requests by Member Ideology") +
+  theme_minimal() +
+  theme(plot.title = element_text(size = 10))
+
+# 3. Newsletters by member ideology (weighted by inbox_count)
+p3 <- d |>
+  ggplot(aes(x = nominate_dim1, weight = inbox_count)) +
+  geom_density() +
+  labs(x = "Member Ideology", y = "Density", title = "Newsletter Mentions by Member Ideology") +
+  theme_minimal() +
+  theme(plot.title = element_text(size = 10))
+
+# 4. Distribution of agency ideology
+p4 <- d |> distinct(agency, ideology) |> drop_na(ideology) |>
+  ggplot(aes(x = ideology)) +
+  geom_density() +
+  labs(x = "Agency Ideology", y = "Density", title = "Agencies in Sample") +
+  theme_minimal() +
+  theme(plot.title = element_text(size = 10))
+
+# 5. Requests by agency ideology (weighted by corr_count)
+p5 <- d |> drop_na(ideology) |>
+  ggplot(aes(x = ideology, weight = corr_count)) +
+  geom_density() +
+  labs(x = "Agency Ideology", y = "Density", title = "Requests by Agency Ideology") +
+  theme_minimal() +
+  theme(plot.title = element_text(size = 10))
+
+# 6. Newsletter mentions by agency ideology (weighted by inbox_count)
+p6 <- d |> drop_na(ideology) |>
+  ggplot(aes(x = ideology, weight = inbox_count)) +
+  geom_density() +
+  labs(x = "Agency Ideology", y = "Density", title = "Newsletter Mentions by Agency Ideology") +
+  theme_minimal() +
+  theme(plot.title = element_text(size = 10))
+
+
+library(patchwork)
+
+geom_dist_plot <- (p1 | p2 ) / (p3 | p4) / (p5 | p6)
+
+# save
+saveRDS(geom_dist_plot, here::here("docs", "figs", "geom_dist_plot.rds"))
+
+
+```
+
+

@@ -1,0 +1,751 @@
+---
+title: "Replication Code and Robustness Checks"
+subtitle: "Estimating Distribution of Attention over Agencies with `DirichReg`"
+format:
+    html: 
+      toc: true
+      code-fold: true
+editor_options: 
+  chunk_output_type: console
+---
+
+
+# TL;DR 
+
+1. This is probably the correct modeling approach, I don't know if DirichReg is best way to estimate this model. It might be. 
+2. The DV is a distribution over agencies, meaning we need to pivot the data to be wide, with one observation per member-year for all agencies. If the DV is the distribution of correspondence, then each agency's inbox percent is a term in the model. Conversely, if inbox_percent is the DV, then there needs to be a term in the model for each agency's corr_percent. This gets to be a lot.
+2. There are some other challenges 
+
+- **Missing data** is now a problem for the DV, since it is modeling a distribution over all agencies over all years. The standard solution is to replace missing with 0. This is wrong for us. One option for us is to switch the inbox percents to be the DV. This is worth doing if we proceed. However: 
+
+- This is really **computationally intense.** I have not yet been able to estimate the base model below on my fairly high-powered machine. 
+
+- I also hit **errors** (see below)
+
+- **Presentation of results:** With the with each variable having a coefficient for each agency, reporting the results is tricky. The examples often have like 3 things, we have 36 agencies, so all covariates aside, that is a 36x36 table of just the coefficients for each agency's correlation between inbox and corr percentages. 
+
+Also, not a huge deal, but I have not had time to read up on how DirichReg does MLE -- I could talk about how it works with MCMC, but if someone asked, I could not tell them how exactly this models is fitting values or estimating SE. 
+
+
+```{r global.options, include=FALSE}
+testing = F
+
+library(modelsummary)
+
+# DUE TO BREAKING CHANGES, THIS CODE REQUIRES AN PRIOR VERSION OF MARGINALEFFECTS
+if(packageVersion("marginaleffects") != "0.25.1"){
+remove.packages("marginaleffects")
+packageurl <- "http://cran.r-project.org/src/contrib/Archive/marginaleffects/marginaleffects_0.25.1.tar.gz"
+install.packages(packageurl, repos=NULL, type="source")
+}
+library(marginaleffects)
+library(fixest)
+library(tidyverse)
+library(magrittr)
+library(knitr)
+library(kableExtra)
+library(here)
+library(ggrepel)
+library(scales)
+
+knitr::opts_chunk$set(echo = T, # code is folded 
+                      cache = T, # CACHE 
+                      fig.width = 8.5, 
+                      fig.height = 8.5,
+                      split = T,
+                      fig.align = 'center', 
+                      fig.path='figs/',
+                      fig.retina = 2,
+                      warning = F, 
+                      message = F)
+
+# inline numbers round to 2, comma at thousands
+inline <- function(x) {
+  if (is.na(as.numeric(x))) {
+    return (x)
+    } else
+        return (as.numeric(x) |> 
+                 round(2) |>
+                 format(big.mark=",") 
+        )
+}
+
+knitr::knit_hooks$set(inline = inline)
+
+# plot defaults 
+library(ggplot2); theme_set(
+      theme_minimal() + 
+        theme(
+          # FOR AJPS
+          #panel.grid = element_blank(),
+          legend.position = "bottom",
+          # END FOR AJPS 
+          #panel.grid.major.x = element_blank(),
+                    panel.border  = element_blank())
+                            )
+  options(
+    ggplot2.continuous.color = "cividis",
+    ggplot2.continuous.fill = "cividis"
+  )
+  scale_color_discrete <- function(...)
+    scale_color_viridis_d(..., direction = -1)
+  scale_fill_discrete <- function(...)
+    scale_fill_viridis_d(..., direction = -1)
+  
+# html table formatting
+kablebox <- . %>%  
+  head(100) %>%
+  knitr::kable() %>% 
+  kable_styling() %>% 
+  scroll_box(height = "200px")
+
+kablebox_long <- . %>% 
+  head(100) %>% 
+  knitr::kable() %>% 
+  kable_styling() %>% 
+  scroll_box(height = "500px")
+
+# directory to store model objects 
+if (!dir.exists(here::here("models"))) {dir.create(here::here("models"))}
+```
+
+
+
+# Data, 2007-2020
+
+
+```{r}
+load(here::here("data", "inbox_corr_main.rda"))
+d <- inbox_corr_main  |> mutate(
+agency = main_agency_acronym
+)
+
+d %<>% 
+filter(year > 2006, year <2021) %>% 
+drop_na(corr_count) %>% 
+drop_na(inbox_count)
+
+load(here::here("data", "member_data.Rdata"))
+```
+
+
+
+```{r drop-chamber-switchers}
+# make icpsr year variable 
+d %<>% mutate( icpsr_year = paste(icpsr, year, sep='_') )
+
+## chamber switchers  in original data (party switchers are not an issue because they net new ICPSR ids)
+chamber_switchers  <- d |> 
+  distinct(icpsr_year, agency, chamber) |>
+  add_count(icpsr_year, agency,  #party, 
+            name = "n") |>
+  filter(n > 1) |> 
+  distinct(icpsr_year, chamber) |> 
+  arrange(icpsr_year)
+
+# DROP CHAMBER SWITCHERS
+d %<>% filter(!icpsr_year %in% chamber_switchers$icpsr_year)
+
+############################
+# add covariates for models #
+############################
+
+# congress year converters 
+congress_years<- function(congress){
+  years<- c(congress*2 + 1787, congress*2 + 1788 )
+  return(years)
+}
+
+year_congress<- function(year){
+  return(floor((year - 1787)/2))
+}
+
+# make congress to merge with member data 
+d$congress<- year_congress(d$year)
+
+# inspect duplicates 
+d <- d |> 
+  ungroup() |>
+  distinct() |>
+  add_count(icpsr, year, agency,  #party, 
+            name = "n") 
+
+if(testing){
+d |>filter(n > 1) |> distinct(icpsr, year) 
+} 
+
+# LEFT join in member data 
+d <- d |>  
+  ungroup() |> 
+  left_join(member_data, 
+            by = c('congress', 'icpsr', "chamber") ) 
+```
+
+
+```{r data-transformations}
+# This chunk takes the minimal count data and creates legislator-level and district-level yearly count and ratio data
+# These are then used to estimate the models
+# the key DVs are
+# - corr_count = counts per year (member level and district level)
+# - ratio = ratio of policy work to constituency service
+
+
+####################
+# TRANSFORMATIONS #  
+###################
+
+# tenure in office for experience tests 
+d <- d |> 
+  group_by(icpsr) |>
+  mutate(
+    tenure = year - first_year,
+    first = ifelse(tenure==0, 1, 0),
+    second = ifelse(tenure==1, 1, 0),
+    third = ifelse(tenure==2, 1, 0),
+    fourth = ifelse(tenure==3, 1, 0),
+    fifth = ifelse(tenure==4, 1, 0),
+    sixth = ifelse(tenure==5, 1, 0),
+    max_year = max(tenure),
+    first_two = ifelse(tenure < 3, 1,0)
+  ) 
+
+# two-way fixed effects 
+d <- d |> 
+  ungroup() |> 
+  mutate(
+    icpsr_agency = paste(agency, icpsr, sep='_'),
+    agency_year = paste(agency, year, sep='_')
+  )
+
+# indicator for whether they survived their first election 
+d <- d |> 
+  mutate(survive = ifelse(
+    chamber =='House' & max_year>1 | chamber=='Senate' & max_year>5,
+    1, 0)
+  )
+
+# indicator for oversight committee 
+d <- d |> 
+  mutate(
+    oversight_agencies = oversight |> str_replace_all(";","|"),
+    oversight = str_detect(agency, oversight_agencies) |> as.numeric()
+  )
+
+# Better variable names for tables
+d%<>% 
+  mutate(Legislator = icpsr,
+         Legislator_x_Agency = icpsr_agency,
+         Year_x_Agency = agency_year)
+```
+
+## Calculate Percentages (x100)
+
+DirichReg actually requires proportions 
+
+```{r data-percent}
+d %<>%
+  mutate(
+    inbox_percent = (inbox_count / inbox_total) * 100,
+    corr_percent  = (corr_count  / corr_total) * 100
+  )
+```
+
+## Pivot to wide data
+```{r}
+corr_wide <- d %>%
+  pivot_wider(
+    id_cols = c(year, icpsr),
+    names_from = agency,
+    values_from = c(corr_percent, inbox_percent),
+    names_sep = "_"
+  )
+
+kablebox(corr_wide)
+```
+
+### Problem #1: missing agency-year observations can't be NA for DirichReg
+
+```{r hack, echo=T}
+#FIXME REPLACING NAs MAY NOT BE RIGHT 
+corr_wide[is.na(corr_wide)] <- 0
+```
+
+## Prep data for DirichReg
+
+In the models and figures below, "corr_percent_" is removed do the DV distribution is just the agency names. 
+
+We could reverse this and make "corr_inbox_" distribution the DV. (i.e., replicating the "prep data" "base model" sections below, but flipping "corr" and "inbox")
+
+The DV looks like this: 
+
+```{r}
+# rename corr percents just agency names
+names(corr_wide) %<>% str_remove("corr_percent_")
+
+# This selects only the composition columns (not year, icpsr)
+agency_cols <- unique(d$agency)
+
+
+corr_wide[agency_cols] <- corr_wide[agency_cols] / rowSums(corr_wide[agency_cols])
+
+# Extract the compositional data to use with DR_data
+library(DirichletReg)
+
+comp <- DR_data(corr_wide[agency_cols])
+
+corr_wide$corr_percent <- comp
+
+head(comp)
+```
+
+# Models
+
+## corr_percent ~ year 
+
+Simple test predicting corr distribution by year. 
+
+"term" = year
+
+"component" = each agency's corr_percent in that year
+
+```{r}
+#| label: "md_year"
+#| fig-cap: "md_year-1.png"
+#| fig-height: 5.5
+
+
+mod0 <- DirichReg(corr_percent ~ 1, corr_wide)
+
+# summary(mod0) 
+
+
+mod1 <- DirichReg(corr_percent ~ as.factor(year), corr_wide)
+
+# summary(mod1) 
+
+
+anova(mod0, mod1, sorted = TRUE)
+
+
+
+coefs <- coef(mod1)
+coefs[[1]]
+ci <- confint(mod1)
+ci <- ci$ci[[1]]
+
+plot_df <- map2_dfr(
+  coefs, ci,
+  ~ data.frame(
+      #component = names(coefs),
+      term = names(.x),
+      estimate = .x,
+      lower = .y[, 1],
+      upper = .y[, 2]
+    ),
+  .id = "component"
+)
+
+plot_df %<>% mutate(year = term |> str_remove(".*\\)"))
+
+# line plot 
+ggplot(plot_df, aes(x = year, y = estimate, color = component, group = component)) +
+  geom_point(position = position_dodge(width = 0.5)) +
+  geom_line() + 
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.2, position = position_dodge(width = 0.5)) +
+  labs(title = "Dirichlet Regression Coefficients by Component",
+       y = "Estimate",
+       x = "Year") +
+  theme_minimal()
+
+
+# identify sig coefs at 95% 
+plot_df %<>% mutate(sig = lower + upper == abs(lower) + abs(upper))
+
+# tile plot 
+ggplot(plot_df |> 
+         filter(sig), 
+       aes(y = term, 
+                    x = component, 
+                    fill = estimate,
+                    label = round(estimate, 1))) +
+  geom_tile() +
+  scale_fill_viridis_c() + 
+  geom_text() + 
+  labs(title = "Dirichlet Regression Coefficients by Component",
+       y = "Term",
+       x = "Component") +
+  theme_minimal()+
+  theme(axis.text.x = element_text(angle = 90))
+
+```
+
+### Predicted proportions
+
+```{r}
+#| label: "md_year_predictions"
+#| fig-cap: "md_year_predictions-1.png"
+#| fig-height: 8.5
+#| out-width: "100%"
+
+newdata = tibble(year = seq(2007, 2020, 1) |> as.factor() )
+
+predicted <- predict(mod1, corr_wide) |> as.data.frame()
+
+
+names(predicted) <- agency_cols
+
+predicted$year <- corr_wide$year
+
+predicted |> 
+pivot_longer(cols = any_of(agency_cols), names_to = "agency") |> 
+  #filter(value>.05) |> 
+  ggplot() + 
+  aes(x = year, y = value, color = agency) + 
+  geom_point()
+```
+
+
+## Base model: corr_percent ~ year + inbox_percent
+
+### Problem #2 
+
+Even on my 96 GB M2 Max machine, even adding just 8 agencies inbox_percent variables makes this take a long time.
+
+The best I was able to do is the cabinet agencies + EPA
+
+When I tried to do half of the agencies, I get an error: 
+
+```
+Error in summary.DirichletRegModel(mod2) : 
+Optimization did not converge in 6352 + 3 iterations and exited with code 8
+```
+
+I get a different error when I try to do all of the agencies. 
+
+```
+Error in prepareFixed(start = start, activePar = activePar, fixed = fixed) : 
+  At least one parameter must not be fixed using argument 'fixed'
+```
+
+
+```{r}
+#| label: "md_base"
+#| fig-cap: "md_base-1.png"
+#| fig-height: 8.5
+
+names(corr_wide) |> paste(collapse = " + ") |> str_extract("inbox.*")
+
+start_time <- Sys.time()
+
+mod2 <- DirichReg(corr_percent ~ as.factor(year) + inbox_percent_DOC + 
+                    #inbox_percent_Amtrak +
+                    #inbox_percent_CNCS + 
+                    inbox_percent_DHHS +
+                    inbox_percent_DHS + 
+                    inbox_percent_DOD +
+                    inbox_percent_DOE + 
+                    inbox_percent_DOI +
+                    inbox_percent_DOJ + 
+                    inbox_percent_DOL +
+                    inbox_percent_DOT + 
+                    inbox_percent_ED +
+                   # inbox_percent_EOP + 
+                    inbox_percent_EPA +
+                    #inbox_percent_FCA +
+                    #inbox_percent_FHFA + 
+                    #inbox_percent_FTC +
+                    inbox_percent_HUD +
+                    #inbox_percent_NASA +
+                   # inbox_percent_NCPC +
+                    #inbox_percent_NLRB +
+                    #inbox_percent_PRC +
+                    #inbox_percent_RRB +
+                    #inbox_percent_SBA +
+                    #inbox_percent_SSA +
+                    inbox_percent_Treasury +
+                    inbox_percent_USDA +
+                    #inbox_percent_USPS +
+                    #inbox_percent_CSOSA +
+                    #inbox_percent_NCUA +
+                    #inbox_percent_ABMC +
+                    #inbox_percent_FCC +
+                    #inbox_percent_NARA +
+                    #inbox_percent_TVA +
+                    #inbox_percent_EEOC + 
+                    inbox_percent_VA,
+                  data = corr_wide)
+
+# small version
+# mod2 <- DirichReg(corr_percent ~ as.factor(year) + inbox_percent_DOC + inbox_percent_VA,
+#                   data = corr_wide)
+
+time <- Sys.time() - start_time
+
+time 
+
+# summary(mod2) 
+
+# compare year-only and base model
+anova(mod1, mod2, sorted = TRUE)
+
+
+
+# extract coefficients for each term-component pair
+coefs <- coef(mod2)
+coefs[[1]]
+# extract 95% CI
+ci <- confint(mod2)
+ci <- ci$ci[[1]]
+
+# map coefs and CIs together 
+plot_df <- map2_dfr(
+  coefs, ci,
+  ~ data.frame(
+      #component = names(coefs),
+      term = names(.x),
+      estimate = .x,
+      lower = .y[, 1],
+      upper = .y[, 2]
+    ),
+  .id = "component"
+)
+
+plot_df %<>% mutate(term = term |> str_remove(".*\\)"))
+
+# identify sig coefs at 95% 
+plot_df %<>% mutate(sig = lower + upper == abs(lower) + abs(upper))
+
+# identify agencies modeled 
+agencies_modeled <- plot_df$term |> str_remove_all(".*_|[0-9]") |> unique() |> paste(collapse = "|") |> str_remove("^\\|")
+
+plot_df$component
+
+
+plot_df |> 
+         filter(#sig, 
+           str_detect(term, component), # only coeficients for that agency
+                #str_detect(term, agencies_modeled), # only agency coefs
+                str_detect(component, agencies_modeled) # only agency components 
+           )
+
+# plot sig coefs for agency inbox percents modeled
+plot_df |> 
+         mutate(apha = ifelse(sig, 1, .1)) |>  
+         filter(#sig, 
+           str_detect(term, component), # only coeficients for that agency
+                #str_detect(term, agencies_modeled), # only agency coefs
+                str_detect(component, agencies_modeled) # only agency components 
+           ) |> 
+ggplot() +
+  aes(x = "", y = estimate, color = component, group = component, alpha = apha, label = component ) +
+  geom_point(position = position_dodge(width = 0.5)) +
+  geom_errorbar(aes(ymin = lower, ymax = upper), position = position_dodge(width = 0.5)) +
+  labs(title = "Dirichlet Regression Coefficients by Component",
+       subtitle = "(Significant Coefficients Only)",
+       x = "",
+       y = "Estimate",
+       color = "Component
+       of Contact
+       Distribution") +
+  geom_text_repel(aes(y = ifelse(sig, estimate, NA)) ) + 
+  theme_minimal() +
+  theme(#axis.text.x = element_text(angle = 90),
+        panel.grid.major.x = element_blank()) + 
+  facet_wrap("term", scales = "free")
+
+
+plot_df |> 
+         filter(#sig, 
+           str_detect(term, component), # only coeficients for that agency
+                #str_detect(term, agencies_modeled), # only agency coefs
+                str_detect(component, agencies_modeled) # only agency components 
+           )
+
+```
+
+```{r}
+#| label: "md_base_tile"
+#| fig-cap: "md_base_tile-1.png"
+#| fig-height: 4
+#| fig-width: 6
+
+# tile plot of sig coefs 
+plot_df |> 
+         # replace insig coefs with NA
+         #mutate(estimate = ifelse(sig, estimate, NA)) |>
+         filter(#sig,
+                str_detect(term, agencies_modeled),
+                str_detect(component, agencies_modeled)) |>
+ggplot(aes(y = term, 
+                    x = component, 
+                    fill = estimate,
+                    label = round(estimate, 1))) +
+  geom_tile() +
+  geom_point( aes(alpha = sig ) ) + 
+  scale_fill_viridis_c() + 
+  #geom_text() + 
+  labs(title = "Dirichlet Regression Coefficients by Component",
+       alpha = "Sig. at .05 Level",
+       y = "Term",
+       fill = "Estimate",
+       x = "Component of Contact Distribution") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90))
+
+```
+
+```{r}
+#| label: "md_base_tile-2"
+#| fig-cap: "md_base_tile-2-1.png"
+#| fig-height: 7
+#| fig-width: 9
+# tile plot of sig coefs 
+plot_df |> 
+  filter(term != "") |> 
+         # # replace insig coefs with NA
+         # #mutate(estimate = ifelse(sig, estimate, NA)) |> 
+         # filter(#sig, 
+         #        #str_detect(term, agencies_modeled),
+         #        str_detect(component, agencies_modeled)) |> 
+ggplot(aes(y = term, 
+                    x = component,
+                    fill = estimate,
+                    label = round(estimate, 1))) +
+  geom_tile() +
+  geom_point( aes(alpha = sig ) ) + 
+  scale_fill_viridis_c() + 
+  #geom_text() + 
+  labs(title = "Dirichlet Regression Coefficients by Component",
+       alpha = "Sig. at .05 Level",
+       y = "Term",
+       fill = "Estimate",
+       x = "Component of Contact Distribution") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90))
+
+```
+
+Here is the above plot with just the data from years.
+
+```{r}
+#| label: "md_base_tile-2-year"
+#| fig-cap: "md_base_tile-2-1-year.png"
+#| fig-height: 7
+#| fig-width: 9
+
+plot_df |> 
+  filter(str_detect(term, "^[0-9]{4}$")) |>
+  filter(term != "") |> 
+ggplot(aes(y = component, 
+           x = term, 
+           fill = estimate,
+           label = round(estimate, 1))) +
+  geom_tile() +
+  geom_point(aes(alpha = sig)) + 
+  scale_fill_viridis_c() + 
+  labs(title = "Dirichlet Regression Coefficients by Year",
+       alpha = "Sig. at .05 Level",
+       y = "Agency",
+       fill = "Estimate",
+       x = "Year") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90))
+
+ggsave(here::here("docs", "figs", "md_base_tile_years.png"),
+       width = 9,
+       height = 7)
+
+```
+
+
+```{r}
+#| label: "md_base_paper"
+#| fig-cap: "md_base_paper-1.png"
+#| fig-height: 3.5
+#| fig-width: 5
+
+# plot sig coefs for agency inbox percents modeled
+plot_df |> 
+         filter(str_detect(term, component)
+           ) |> 
+ggplot() +
+  aes(x = component, y = estimate, 
+      label = component ) +
+  coord_flip() + 
+  geom_hline(yintercept= 0, color = "grey") + 
+  geom_point(position = position_dodge(width = 0.5)) +
+  geom_errorbar(aes(ymin = lower, ymax = upper), position = position_dodge(width = 0.5)) +
+  labs(title = "Dirichlet Regression Coefficients by Component",
+       subtitle = "(Agency-pair Coefficients Only)",
+       x = "",
+       y = "Estimate\n(Effect of Newsletter Proportion\n on Distribution of Requests)",
+       color = "Component
+       of Contact
+       Distribution") +
+  theme_minimal() +
+  theme(panel.grid.major.y = element_blank(),
+        panel.grid.minor.y = element_blank()) 
+
+```
+
+estimation took `r time` minutes
+
+agencies modeled: `r agencies_modeled`
+
+### Predicted proportions
+
+```{r}
+#| label: "md_base_predictions"
+#| fig-cap: "md_base_predictions-1.png"
+#| fig-height: 8.5
+#| out-width: "100%"
+
+
+
+predicted <- predict(mod2, corr_wide) |> as.data.frame()
+
+
+names(predicted) <- agency_cols
+
+predicted$year <- corr_wide$year
+predicted$icpsr <- corr_wide$icpsr
+
+
+predicted |> 
+pivot_longer(cols = any_of(agency_cols), names_to = "agency") |> 
+     left_join(d) |> 
+  filter(inbox_percent<50) |> 
+  #filter(value>.05) |> 
+  ggplot() + 
+  aes(x = inbox_percent, y = value*100) + 
+  geom_point(alpha = .1) + 
+  geom_smooth(method = "lm") + 
+  labs(y = "Predicted corr_percent",
+       title = "Predicted") +
+  facet_wrap("agency", scales="free")+ 
+    scale_x_continuous(breaks = pretty_breaks() )
+```
+
+
+# Raw data proportions
+
+```{r}
+#| label: "percents_by_agency"
+#| fig-cap: "percents_by_agency-1.png"
+#| fig-height: 8.5
+#| out-width: "100%"
+
+
+d |> 
+  filter(inbox_percent<50) |> 
+ggplot() + 
+  aes(x = inbox_percent, y = corr_percent) + 
+  geom_point(alpha = .1) + 
+  geom_smooth(method = "lm") + 
+  labs(y = "Actual corr_percent",
+       title = "Observed") +
+  facet_wrap("agency", scales="free") + 
+  scale_x_continuous(breaks = pretty_breaks() )
+
+
+```
